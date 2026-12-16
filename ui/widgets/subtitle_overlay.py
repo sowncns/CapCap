@@ -34,6 +34,7 @@ class SubtitleOverlayItem(QGraphicsObject):
         # The libmpv overlay exposes this same switch.  Keep the Qt fallback
         # API-compatible so a machine that cannot load libmpv still starts.
         self._text_rendering_enabled = True
+        self._suppressed = False
         self._editable = False
         self._drag_active = False
         self._target_view = None
@@ -220,13 +221,21 @@ class SubtitleOverlayItem(QGraphicsObject):
             self.W = width
             self.update()
 
+    def set_suppressed(self, suppressed: bool):
+        self._suppressed = bool(suppressed)
+        if self._suppressed:
+            self.setVisible(False)
+        elif self.current_text or self.current_lines:
+            self.setVisible(True)
+        self.update()
+
     def boundingRect(self):
         return QRectF(0, 0, self.W, self.H)
 
     def paint(self, painter, option, widget):
-        if not self._text_rendering_enabled:
+        if not self._text_rendering_enabled or getattr(self, "_suppressed", False):
             return
-        if not self.current_text and not visible_lines and not self.isVisible():
+        if not self.current_text and not self.current_lines and not self.isVisible():
             return
         painter.setRenderHint(QPainter.Antialiasing)
         rect = self.boundingRect()

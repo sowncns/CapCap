@@ -15,6 +15,49 @@ import ocr_processor
 
 
 class TestOcrEnhancements(unittest.TestCase):
+    def test_adaptive_scan_retries_and_tracks_only_verified_lines(self):
+        from types import SimpleNamespace
+        from ocr_quality import ocr_quality
+        self.assertEqual(ocr_quality("adaptive"), "adaptive")
+        engine = MagicMock()
+        engine.text_det.limit_side_len = 736
+        sizes = []
+        def detect(image, **kwargs):
+            sizes.append(engine.text_det.limit_side_len)
+            return SimpleNamespace(txts=["Hello"], scores=[0.80 if len(sizes) == 1 else 0.99],
+                                   boxes=np.array([[[30, 40], [120, 40], [120, 70], [30, 70]]]))
+        engine.side_effect = detect
+        engine.recognize_txt.return_value = SimpleNamespace(txts=["Hello"], scores=[0.99])
+        stats = dict(crop_preprocess=0, postprocess=0, ocr_inference=0, ocr_inference_samples=[])
+        reader = ocr_processor._AdaptiveOCR(engine, stats, "en")
+        image = np.zeros((90, 160, 3), dtype=np.uint8)
+        cv2.putText(image, "Hello", (35, 65), 0, 0.8, (255, 255, 255), 2)
+        self.assertEqual(reader.read(image, 0)[0], ["Hello"])
+        self.assertEqual(sizes, [416, 736])
+        self.assertEqual(reader.read(image, 0.5)[0], ["Hello"])
+        self.assertEqual(reader.hits, 1)
+        self.assertEqual(len(sizes), 2)
+        engine.recognize_txt.return_value.txts = ["Other"]
+        reader.read(image, 1)
+        self.assertEqual(len(sizes), 3)
+        second = image.copy()
+        cv2.putText(second, "More", (35, 25), 0, 0.8, (255, 255, 255), 2)
+        reader.read(second, 1.5)
+        reader.read(second, 4)
+        self.assertEqual(engine.recognize_txt.call_count, 2)
+        self.assertEqual(len(sizes), 5)
+        self.assertEqual(engine.text_det.limit_side_len, 736)
+
+    def test_adaptive_empty_frame_rechecks_without_reusing_text(self):
+        from types import SimpleNamespace
+        engine = MagicMock(return_value=SimpleNamespace(txts=[]))
+        stats = dict(crop_preprocess=0, postprocess=0, ocr_inference=0, ocr_inference_samples=[])
+        reader = ocr_processor._AdaptiveOCR(engine, stats, "en")
+        image = np.zeros((90, 160, 3), dtype=np.uint8)
+        self.assertEqual(reader.read(image, 0), ([], []))
+        self.assertEqual(engine.call_count, 2)
+        self.assertIsNone(reader.anchor)
+
     def test_windows_workers_auto_and_override(self):
         from ocr_quality import windows_ocr_workers
         with patch.dict(os.environ, WINDOWS_OCR_WORKERS="auto"):
@@ -258,6 +301,22 @@ class TestOcrEnhancements(unittest.TestCase):
         self.assertEqual(len(merged_single), 2)
         self.assertEqual(merged_single[0]["text"], "嗯")
         self.assertEqual(merged_single[1]["text"], "嗯好的")
+
+    def test_blank_filter_skips_laplacian_for_clear_strokes(self):
+        image = np.zeros((250, 1000, 3), dtype=np.uint8)
+        with patch.object(cv2, "Laplacian", wraps=cv2.Laplacian) as lap:
+            for count in (20, 100000):
+                image.reshape(-1, 3)[:count] = 255
+                self.assertFalse(ocr_processor._is_blank_region(image))
+            lap.assert_not_called()
+
+    def test_blank_filter_checks_contrast_at_brightness_boundaries(self):
+        for count in (0, 1, 19, 20, 21, 80000, 80001, 200000):
+            with self.subTest(count=count):
+                image = np.full((200, 1000, 3), 170, dtype=np.uint8)
+                image.reshape(-1, 3)[:count] = 171
+                self.assertEqual(ocr_processor._is_blank_region(image),
+                                 count < 20 or count > 80000)
 
     def test_is_blank_region_preserves_single_character_strokes(self):
         # 1080p crop with 1 small single character (e.g. 35 bright pixels)

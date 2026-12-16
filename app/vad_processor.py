@@ -26,11 +26,12 @@ def _ensure_vad():
 
         config = sherpa_onnx.VadModelConfig()
         config.silero_vad.model = model
-        config.silero_vad.threshold = 0.5
+        # Lower threshold from 0.5 -> 0.35 so soft/whispered dialogue under BGM is not dropped.
+        config.silero_vad.threshold = float(os.getenv("CAPCAP_VAD_THRESHOLD", "0.35"))
         config.silero_vad.min_silence_duration = 0.28
-        config.silero_vad.min_speech_duration = 0.10
+        config.silero_vad.min_speech_duration = 0.08
         config.sample_rate = 16000
-        config.num_threads = 1
+        config.num_threads = min(4, max(1, (os.cpu_count() or 2) // 2))
 
         _WINDOW_SIZE = config.silero_vad.window_size
 

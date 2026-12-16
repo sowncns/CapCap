@@ -24,7 +24,7 @@ def windows_ocr_workers(setting=None):
     return 6 if cpus < 24 else 8
 
 
-DETECTOR_SIZES = {"fast": 224, "balanced": 416, "standard": 736}
+DETECTOR_SIZES = {"fast": 224, "balanced": 416, "standard": 736, "adaptive": 416}
 
 
 def ocr_quality(value=None):

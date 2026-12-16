@@ -362,7 +362,7 @@ def build_translation_settings(dialog, content, layout, settings, log) -> Transl
             model_edit.setText(model)
             base_url_edit.setText(base_url or "https://generativelanguage.googleapis.com/v1beta/openai/")
             if not model_edit.text().strip():
-                model_edit.setText("gemini-3.7-flash")
+                model_edit.setText("gemini-3.1-flash-lite")
             provider_hint.setText(t("Use a Google AI Studio Gemini API key: https://aistudio.google.com/apikey"))
         elif is_openai:
             model_label.setText(t("AI Model:"))

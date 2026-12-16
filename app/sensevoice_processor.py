@@ -49,11 +49,12 @@ def load_model(model_dir: str, language: str = "auto"):
         pref = "model.int8.onnx" if "model.int8.onnx" in onnx_files else onnx_files[0]
         model_path = os.path.join(model_dir, pref)
 
+        threads = min(8, max(2, os.cpu_count() or 4))
         try:
             _recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
                 model=model_path,
                 tokens=tokens_path,
-                num_threads=4,
+                num_threads=threads,
                 use_itn=True,
                 sense_voice_language=lang,
             )
@@ -61,7 +62,7 @@ def load_model(model_dir: str, language: str = "auto"):
             _recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
                 model=model_path,
                 tokens=tokens_path,
-                num_threads=4,
+                num_threads=threads,
                 use_itn=True,
             )
         _current_model_dir = model_dir
@@ -175,53 +176,92 @@ def transcribe_audio(audio_path: str, model_dir: str, *, language: str = "auto",
 
     load_model(model_dir, language=language)
     sr, audio = wavfile.read(audio_path)
+    if getattr(audio, "ndim", 1) > 1:
+        audio = audio.mean(axis=1)
     if audio.dtype != np.float32:
         audio = audio.astype(np.float32) / 32768.0
     if sr != 16000:
-        from scipy.signal import resample
-        target_len = int(len(audio) * 16000 / sr)
-        audio = resample(audio, target_len)
+        from scipy.signal import resample_poly
+        from math import gcd
+        g = gcd(int(sr), 16000)
+        audio = resample_poly(audio, 16000 // g, int(sr) // g).astype(np.float32)
 
     from vad_processor import get_speech_segments
+    try:
+        from native_accel import clean_asr_segments
+    except ImportError:
+        from app.native_accel import clean_asr_segments
 
-    total_duration = float(len(audio)) / 16000.0
+    total_samples = len(audio)
+    total_duration = float(total_samples) / 16000.0
     segments = get_speech_segments(audio, 16000)
     total_segs = len(segments)
     results = []
+    pad_samples = int(0.18 * 16000)  # 180ms speech pad to protect initial/final consonants
+    batch_size = 8
+    has_batch_decode = hasattr(_recognizer, "decode_streams")
+
+    padded_bounds = []
     for idx, seg in enumerate(segments):
-        start_s = int(seg["start"] * 16000)
-        end_s = int(seg["end"] * 16000)
-        chunk = audio[start_s:end_s]
-        # Do not discard short VAD turns here. A short acknowledgement may
-        # be a complete, valid subtitle; the recognizer decides whether it
-        # can produce text from the audio.
-        if len(chunk) == 0:
+        raw_start = int(seg["start"] * 16000)
+        raw_end = int(seg["end"] * 16000)
+        min_start = 0
+        if idx > 0:
+            prev_end = int(segments[idx - 1]["end"] * 16000)
+            min_start = max(0, (prev_end + raw_start) // 2)
+        max_end = total_samples
+        if idx + 1 < total_segs:
+            next_start = int(segments[idx + 1]["start"] * 16000)
+            max_end = min(total_samples, (raw_end + next_start) // 2)
+        start_s = max(min_start, raw_start - pad_samples)
+        end_s = min(max_end, raw_end + pad_samples)
+        padded_bounds.append((idx, seg, start_s, end_s))
+
+    for b_start in range(0, len(padded_bounds), batch_size):
+        batch_items = padded_bounds[b_start : b_start + batch_size]
+        active_streams = []
+        active_meta = []
+        for idx, seg, start_s, end_s in batch_items:
+            chunk = audio[start_s:end_s]
+            if len(chunk) == 0:
+                continue
+            stream = _recognizer.create_stream()
+            stream.accept_waveform(16000, chunk)
+            active_streams.append(stream)
+            active_meta.append((idx, seg, start_s / 16000.0, end_s / 16000.0))
+
+        if not active_streams:
             continue
 
-        stream = _recognizer.create_stream()
-        stream.accept_waveform(16000, chunk)
-        _recognizer.decode_stream(stream)
-        res = stream.result
-        text = res.text.strip()
-        if text:
-            subsegs = _smart_split_sensevoice_tokens(res.tokens, res.timestamps, seg["start"], seg["end"])
-            if subsegs:
-                results.extend(subsegs)
-            else:
-                results.append({
-                    "start": round(seg["start"], 3),
-                    "end": round(seg["end"], 3),
-                    "text": text,
-                })
+        if has_batch_decode and len(active_streams) > 1:
+            _recognizer.decode_streams(active_streams)
+        else:
+            for stream in active_streams:
+                _recognizer.decode_stream(stream)
 
-        pct = min(99, max(1, int((idx + 1) * 100 / total_segs))) if total_segs > 0 else 50
-        cur_hms = _format_time_hms(seg["end"])
+        for stream, (idx, seg, chunk_start_sec, chunk_end_sec) in zip(active_streams, active_meta):
+            res = stream.result
+            text = res.text.strip()
+            if text:
+                subsegs = _smart_split_sensevoice_tokens(res.tokens, res.timestamps, chunk_start_sec, chunk_end_sec)
+                if subsegs:
+                    results.extend(subsegs)
+                else:
+                    results.append({
+                        "start": round(seg["start"], 3),
+                        "end": round(seg["end"], 3),
+                        "text": text,
+                    })
+
+        last_idx, last_seg, _, _ = batch_items[-1]
+        pct = min(99, max(1, int((last_idx + 1) * 100 / total_segs))) if total_segs > 0 else 50
+        cur_hms = _format_time_hms(last_seg["end"])
         tot_hms = _format_time_hms(total_duration) if total_duration > 0 else "--:--"
-        log_line = f"[SenseVoice Progress] {idx + 1}/{total_segs} segments ({pct}%) - {cur_hms} / {tot_hms}"
+        log_line = f"[SenseVoice Progress] {last_idx + 1}/{total_segs} segments ({pct}%) - {cur_hms} / {tot_hms}"
         print(log_line, flush=True)
         if on_progress:
             try:
-                on_progress(pct, f"SenseVoice: {pct}% ({idx + 1}/{total_segs})", log_line)
+                on_progress(pct, f"SenseVoice: {pct}% ({last_idx + 1}/{total_segs})", log_line)
             except Exception:
                 pass
 
@@ -239,6 +279,7 @@ def transcribe_audio(audio_path: str, model_dir: str, *, language: str = "auto",
             else:
                 results.append({"start": 0.0, "end": round(duration, 3), "text": text})
 
+    results = clean_asr_segments(results)
     tot_hms = _format_time_hms(total_duration) if total_duration > 0 else "--:--"
     print(f"[SenseVoice Progress] 100% ({tot_hms}) - {len(results)} segments completed", flush=True)
     if on_progress:

@@ -7,7 +7,12 @@ import warnings
 
 import numpy as np
 import soundfile as sf
-import librosa
+from scipy.fft import rfft, irfft
+
+try:
+    from native_accel import _rust_mod
+except ImportError:
+    from app.native_accel import _rust_mod
 import onnxruntime as ort
 from scipy.signal.windows import hann as periodic_hann
 
@@ -98,49 +103,50 @@ class _STFT:
         self.chunk_size = HOP * (DIM_T - 1)
         window = periodic_hann(N_FFT, sym=False).astype(np.float32)
         self.window_stft = window
-        self.freq_pad = np.zeros([1, self.dim_c, self.n_bins - self.dim_f, self.dim_t], dtype=np.float32)
+        self._norm = None
 
     def stft(self, x):
-        x = x.reshape(-1, self.chunk_size)
-        results = []
-        for i in range(x.shape[0]):
-            Z = librosa.stft(
-                x[i].numpy() if hasattr(x[i], 'numpy') else x[i],
-                n_fft=self.n_fft,
-                hop_length=self.hop,
-                window=self.window_stft,
-                center=True,
-            )
-            Z_real = np.real(Z)
-            Z_imag = np.imag(Z)
-            results.append(np.stack([Z_real, Z_imag], axis=-1))
-        X = np.stack(results)  # (batch, n_bins, dim_t, 2)
-        X = X.transpose(0, 3, 1, 2)  # (batch, 2, n_bins, dim_t)
-        X = X.reshape(-1, 2, self.n_bins, self.dim_t)
-        X = X.reshape(-1, self.dim_c, self.n_bins, self.dim_t)
-        return X[:, :, :self.dim_f, :]
+        channels = np.ascontiguousarray(x, dtype=np.float32).reshape(-1, self.chunk_size)
+        if hasattr(_rust_mod, "mdx_transform"):
+            spec = _rust_mod.mdx_transform(channels, self.window_stft, False)
+            return spec.reshape(-1, 4, DIM_F, DIM_T)
+
+        # Centered Hann, zero padding and unscaled FFT match the MDX training format.
+        out = np.empty((len(channels), 2, DIM_F, DIM_T), dtype=np.float32)
+        for i, channel in enumerate(channels):
+            padded = np.pad(channel, N_FFT // 2)
+            frames = np.lib.stride_tricks.sliding_window_view(padded, N_FFT)[::HOP]
+            z = rfft(frames * self.window_stft, axis=1)[:, :DIM_F]
+            out[i, 0], out[i, 1] = z.real.T, z.imag.T
+        return out.reshape(-1, 4, DIM_F, DIM_T)
 
     def istft(self, x, freq_pad=None):
-        if freq_pad is None:
-            freq_pad = np.repeat(self.freq_pad, x.shape[0], axis=0)
-        x = np.concatenate([x, freq_pad], axis=-2)
-        x = x.reshape(-1, HALF_DIM_C, 2, self.n_bins, self.dim_t)
-        x = x.reshape(-1, 2, self.n_bins, self.dim_t)
-        x = x.transpose(0, 2, 3, 1)  # (batch, n_bins, dim_t, 2)
-        results = []
-        for i in range(x.shape[0]):
-            Z = x[i, :, :, 0] + 1j * x[i, :, :, 1]
-            wav = librosa.istft(
-                Z,
-                hop_length=self.hop,
-                window=self.window_stft,
-                center=True,
-                length=self.chunk_size,
-            )
-            results.append(wav)
-        result = np.stack(results)
-        result = result.reshape(-1, HALF_DIM_C, self.chunk_size)
-        return result
+        planes = np.ascontiguousarray(x, dtype=np.float32).reshape(-1, 2, DIM_F, DIM_T)
+        if freq_pad is None and hasattr(_rust_mod, "mdx_transform"):
+            audio = _rust_mod.mdx_transform(planes.reshape(len(planes), -1), self.window_stft, True)
+            return audio.reshape(-1, 2, self.chunk_size)
+
+        span = self.chunk_size + N_FFT
+        center = slice(N_FFT // 2, -N_FFT // 2)
+        if self._norm is None:
+            norm = np.zeros(span, dtype=np.float32)
+            squared = self.window_stft ** 2
+            for t in range(0, self.chunk_size + 1, HOP):
+                norm[t:t + N_FFT] += squared
+            self._norm = norm[center]
+        output = np.empty((len(planes), self.chunk_size), dtype=np.float32)
+        bins = np.zeros((DIM_T, self.n_bins), dtype=np.complex64)
+        for i, (real, imag) in enumerate(planes):
+            bins[:, :-1].real = real.T
+            bins[:, :-1].imag = imag.T
+            if freq_pad is not None:
+                bins[:, -1] = freq_pad.reshape(-1, 2, DIM_T)[i, 0]
+            frames = irfft(bins, axis=1) * self.window_stft
+            signal = np.zeros(span, dtype=np.float32)
+            for t, frame in enumerate(frames):
+                signal[t*HOP:t*HOP + N_FFT] += frame
+            output[i] = signal[center] / self._norm
+        return output.reshape(-1, 2, self.chunk_size)
 
 
 def separate_vocals(audio_path: str, output_dir: str, on_progress=None):

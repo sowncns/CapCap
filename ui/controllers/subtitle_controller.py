@@ -2153,7 +2153,7 @@ class SubtitleController:
                         self.gui,
                         t("Error"),
                         f"{t('Could not parse edited translated SRT:')}\n\n{parse_err}\n\n"
-                        f"{t('Tip: Keep standard SRT format:\n1\n00:00:01,000 --> 00:00:02,000\ntext')}",
+                        + t("Tip: Keep standard SRT format:\n1\n00:00:01,000 --> 00:00:02,000\ntext"),
                     )
                 return False
         # Imported/edited SRT files cannot carry diarization metadata.  When

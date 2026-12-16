@@ -71,8 +71,8 @@ def _enable_reusable_detector_preprocess(engine):
     original_get_preprocess = detector.get_preprocess
     shared_buffers = {}
 
-    def get_preprocess(max_side):
-        target = original_get_preprocess(max_side)
+    def get_preprocess(*args, **kwargs):
+        target = original_get_preprocess(*args, **kwargs)
         return _ReusableDetectorPreProcess(target, shared_buffers)
 
     detector.get_preprocess = get_preprocess
@@ -494,13 +494,17 @@ def _load_ocr_engine(backend: str = "", lang: str = ""):
         # derives it from its installed-package path, which is unreliable in
         # a PyInstaller bundle and can surface as a generic "No such file or
         # directory" error in the OCR Translator worker.
+        cpu_threads = min(8, max(2, (os.cpu_count() or 4) // 2))
         base_params = {
             "Global.log_level": "error",
             "Global.model_root_dir": models_dir,
+            "EngineConfig.onnxruntime.enable_cpu_mem_arena": True,
+            "EngineConfig.onnxruntime.intra_op_num_threads": cpu_threads,
+            "EngineConfig.onnxruntime.inter_op_num_threads": 1,
         }
         if variant == "PP-OCRv4":
-            # RapidOCR 3.x defaults to PP-OCRv6.  Select the legacy model
-            # files explicitly when the user downloads the PP-OCRv4 pack.
+            # RapidOCR 3.x defaults to PP-OCRv6.  Select the Baidu PP-OCRv4 model
+            # files explicitly so Chinese OCR uses the faster, tuned v4 kernel.
             base_params.update({
                 "Det.model_path": os.path.join(models_dir, "ch_PP-OCRv4_det_mobile.onnx"),
                 "Rec.model_path": os.path.join(models_dir, "ch_PP-OCRv4_rec_mobile.onnx"),
@@ -514,6 +518,10 @@ def _load_ocr_engine(backend: str = "", lang: str = ""):
                     **base_params,
                     "EngineConfig.onnxruntime.use_cuda": True,
                 })
+                try:
+                    engine(np.zeros((32, 128, 3), dtype=np.uint8), use_cls=False)
+                except Exception:
+                    pass
                 _configure_ocr_sessions(engine, variant)
                 _OCR_ENGINE = engine
             except Exception as exc:
@@ -525,6 +533,11 @@ def _load_ocr_engine(backend: str = "", lang: str = ""):
             _OCR_ENGINE = RapidOCR(params=base_params)
             detail = f" ({cuda_reason})" if cuda_reason else ""
             print(f"[OCR] CUDA unavailable; using CPU OCR ({variant}){detail}")
+        try:
+            if getattr(_OCR_ENGINE, "text_det", None) is None:
+                _OCR_ENGINE(np.zeros((32, 128, 3), dtype=np.uint8), use_cls=False)
+        except Exception:
+            pass
         _enable_reusable_detector_preprocess(_OCR_ENGINE)
         return _OCR_ENGINE
 
@@ -570,41 +583,26 @@ def preprocess_for_ocr(image):
 
 
 def _crop_hash(image):
-    """Generate a binary subtitle text mask (Text Mask Fingerprint).
+    """Generate a background-invariant binary subtitle stroke fingerprint.
 
-    Extracts high-contrast subtitle pixels (white or yellow) as a boolean mask.
-    This is invariant to background video scenery motion, but changes sharply
-    (typically 20%-70% difference) whenever a new subtitle line appears.
+    Uses the polyglot Rust/C-SIMD accelerator (``native_accel``) to suppress large
+    smooth bright background objects (clothing, sky, walls) via vertical TopHat
+    local contrast while preserving outlined horizontal subtitle strokes.
     """
-    if image is None or image.size == 0:
-        return np.zeros((1, 1), dtype=bool)
     try:
-        hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-        h, s, v = cv2.split(hsv)
-        white_mask = (v > 160) & (s < 60)
-        yellow_mask = (h >= 15) & (h <= 40) & (s > 40) & (v > 130)
-        return (white_mask | yellow_mask)
-    except Exception:
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
-        return (gray > 160)
+        from native_accel import compute_subtitle_fingerprint
+    except ImportError:
+        from app.native_accel import compute_subtitle_fingerprint
+    return compute_subtitle_fingerprint(image)
 
 
 def _hamming_distance(h1, h2):
-    """Compute the normalized shape difference between two text fingerprints.
-
-    Returns a float in [0.0, 1.0], representing the percentage of differing active pixels.
-    If both fingerprints have zero text, returns 0.0 (identical blank).
-    If one is blank and the other has text, returns 1.0 (completely changed).
-    """
-    if h1 is None or h2 is None:
-        return 1.0
-    if getattr(h1, "shape", None) != getattr(h2, "shape", None):
-        return 1.0
-    total = np.count_nonzero(h1 | h2)
-    if total == 0:
-        return 0.0
-    diff = np.count_nonzero(h1 != h2)
-    return float(diff) / float(total)
+    """Compute the normalized shape difference between two text fingerprints."""
+    try:
+        from native_accel import hamming_distance
+    except ImportError:
+        from app.native_accel import hamming_distance
+    return hamming_distance(h1, h2)
 
 
 def _sanitize_ocr_line(text: str) -> str:
@@ -669,8 +667,13 @@ def _dim_background_for_ocr(image):
 
 def _is_blank_region(image):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    bright_pixels = int(np.sum(gray > 170))
+    bright_pixels = np.count_nonzero(gray > 170)
     bright_ratio = float(bright_pixels) / gray.size
+    has_strokes = bright_ratio > 0.0001 or bright_pixels >= 20
+
+    # Only very bright backgrounds can override the stroke check below.
+    if has_strokes and bright_ratio <= 0.40:
+        return False
 
     # Flat, untextured backgrounds (e.g. pitch black frames or flat overexposed sky)
     lap = cv2.Laplacian(gray, cv2.CV_64F)
@@ -681,7 +684,7 @@ def _is_blank_region(image):
     # Single-character subtitles (e.g. '一', '人', '嗯') on high-res crops can have
     # as few as 20-50 bright pixels. Never drop frames that contain identifiable
     # glyph strokes.
-    if bright_ratio > 0.0001 or bright_pixels >= 20:
+    if has_strokes:
         return False
     return lap_var < 25.0
 
@@ -858,7 +861,7 @@ def _filter_ocr_result_texts(
     return (kept_texts, kept_scores) if return_scores else kept_texts
 
 
-def ocr_frame(engine, image, profiling=None, *, detector_size=None, language="auto", return_scores=False):
+def ocr_frame(engine, image, profiling=None, *, detector_size=None, language="auto", return_scores=False, capture=None):
     """OCR one frame and optionally accumulate lightweight aggregate timings."""
     preprocess_started = time.perf_counter()
     h, w = image.shape[:2]
@@ -896,6 +899,8 @@ def ocr_frame(engine, image, profiling=None, *, detector_size=None, language="au
         profiling["ocr_inference_samples"].append(inference_elapsed)
 
     postprocess_started = time.perf_counter()
+    if capture is not None:
+        capture.append(result)
     filtered = _filter_ocr_result_texts(
         result,
         image.shape[0],
@@ -958,15 +963,98 @@ def _texts_equal(current_texts, prev_texts):
     return all(a == b for a, b in zip(current_texts, prev_texts))
 
 
+class _AdaptiveOCR:
+    """Keep a single verified line box local to one sequential scan."""
+
+    def __init__(self, engine, profiling, language):
+        self.engine = engine
+        self.stats = profiling
+        self.language = language
+        self.anchor = None
+        self.hits = self.retries = 0
+
+    def _track(self, image, timestamp):
+        if self.anchor is None:
+            return None
+        when, reference, rect, text = self.anchor
+        if timestamp - when >= 2 or image.shape[:2] != reference.shape:
+            return None
+        x, y, w, h = rect
+        # Reject motion or new lines outside the original box. Compare against
+        # the last detection, never a rolling reference that could drift.
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        diff = cv2.absdiff(gray, reference)
+        if np.mean(diff[y:y+h, x:x+w]) > 18:
+            return None
+        diff[y:y+h, x:x+w] = 0
+        # Moving scenery is common. Look for new thin, contrasting strokes
+        # outside the line rather than requiring a static background.
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+        strokes = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel)
+        if np.count_nonzero((diff > 45) & (strokes > 120)) >= 15:
+            return None
+        start = time.perf_counter()
+        try:
+            with _get_lock():
+                rec = self.engine.recognize_txt([image[y:y+h, x:x+w].copy()])
+            score = float(rec.scores[0])
+            if _sanitize_ocr_line(rec.txts[0]) == text and score >= max(0.94, float(os.getenv("OCR_TEXT_SCORE", "0.6"))):
+                self.hits += 1
+                return [text], [score]
+        except Exception:
+            # RapidOCR may raise its own RapidOCRError for an empty crop.
+            # Run normal detection, whose errors still propagate.
+            return None
+        finally:
+            elapsed = time.perf_counter() - start
+            self.stats["ocr_inference"] += elapsed
+            self.stats["ocr_inference_samples"].append(elapsed)
+
+    def read(self, image, timestamp):
+        if image.shape[1] > MAX_CROP_WIDTH:
+            h = max(1, int(image.shape[0] * MAX_CROP_WIDTH / image.shape[1]))
+            image = cv2.resize(image, (MAX_CROP_WIDTH, h))
+        tracked = self._track(image, timestamp)
+        if tracked is not None:
+            return tracked
+        self.anchor = None
+        raw = []
+
+        def scan(size):
+            return ocr_frame(self.engine, image, profiling=self.stats, detector_size=size,
+                             language=self.language, return_scores=True, capture=raw)
+
+        texts, scores = scan(DETECTOR_SIZES["balanced"])
+        if len(texts) != 1 or not scores or any(s is None or not (s >= 0.92) for s in scores):
+            self.retries += 1
+            texts, scores = scan(DETECTOR_SIZES["standard"])
+        boxes = getattr(raw[-1], "boxes", None)
+        if (len(texts) == 1 and scores and (scores[0] or 0) >= 0.94
+                and boxes is not None and len(boxes) == 1):
+            x, y, w, h = cv2.boundingRect(np.asarray(boxes[0], dtype=np.float32))
+            if 0 <= x < x+w <= image.shape[1] and 0 <= y < y+h <= image.shape[0] and w >= h:
+                self.anchor = timestamp, cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (x, y, w, h), texts[0]
+        return texts, scores
+
+
 def _ordered_ocr_frames(samples, engine, workers, profiling, detector_size, language):
     """Bound lookahead and deliver all frames, including skips, in source order."""
     if workers == 1:
+        adaptive = (_AdaptiveOCR(engine, profiling, language)
+                    if detector_size == DETECTOR_SIZES["adaptive"] and ocr_quality() == "adaptive"
+                    else None)
         for timestamp, kind, crop in samples:
             result = None
-            if crop is not None:
+            if adaptive and kind in ("blank", "empty_repeat"):
+                adaptive.anchor = None
+            if adaptive and crop is not None:
+                result = adaptive.read(crop, timestamp)
+            elif crop is not None:
                 result = ocr_frame(engine, crop, profiling=profiling, detector_size=detector_size,
                                    language=language, return_scores=True)
             yield timestamp, kind, result
+        if adaptive:
+            print(f"[OCR] Adaptive: tracked={adaptive.hits}, retries={adaptive.retries}")
         return
 
     def recognize(crop):
@@ -998,6 +1086,95 @@ def _ordered_ocr_frames(samples, engine, workers, profiling, detector_size, lang
                 yield unpack(pending.popleft())
         while pending:
             yield unpack(pending.popleft())
+
+
+def _compute_crop_box(width: int, height: int, region: str = "bottom") -> tuple[int, int, int, int]:
+    """Return (x, y, w, h) pixel crop coordinates matching ``crop_subtitle_region``."""
+    rect_str = os.getenv("OCR_SUBTITLE_RECT", "")
+    if rect_str:
+        try:
+            parts = [float(x) for x in rect_str.split(",")]
+            if len(parts) == 4:
+                rx, ry, rw_val, rh = parts
+                x1 = max(0, min(width - 1, int(rx * width)))
+                y1 = max(0, min(height - 1, int(ry * height)))
+                x2 = max(x1 + 1, min(width, int((rx + rw_val) * width)))
+                y2 = max(y1 + 1, min(height, int((ry + rh) * height)))
+                return x1, y1, x2 - x1, y2 - y1
+        except Exception:
+            pass
+    effective_region = (os.getenv("OCR_SUBTITLE_REGION") or region or "bottom").strip().lower()
+    if effective_region == "bottom":
+        ratio = float(os.getenv("OCR_CROP_RATIO", "0.25"))
+        top = max(0, min(height - 1, int(height * (1.0 - ratio))))
+        return 0, top, width, max(1, height - top)
+    if effective_region == "top":
+        ratio = float(os.getenv("OCR_CROP_RATIO", "0.25"))
+        ch = max(1, min(height, int(height * ratio)))
+        return 0, 0, width, ch
+    return 0, 0, width, height
+
+
+def _iter_ffmpeg_cropped_frames(
+    video_path: str,
+    *,
+    width: int,
+    height: int,
+    region: str,
+    fps: float,
+    start_seconds: float,
+    end_seconds: float | None,
+    total_steps: int,
+):
+    """Stream sequential pre-cropped & width-capped BGR24 frames directly from FFmpeg C pipe.
+
+    Eliminates per-frame OpenCV random seeks and avoids transferring full 1080p frames
+    into Python memory when only the 25% subtitle strip is needed.
+    """
+    ffmpeg_exe = _ffmpeg_path()
+    if not os.path.isfile(ffmpeg_exe) or not os.path.isfile(video_path) or width <= 0 or height <= 0:
+        return None
+
+    cx, cy, cw, ch = _compute_crop_box(width, height, region=region)
+    if cw <= 0 or ch <= 0:
+        return None
+    out_w, out_h = cw, ch
+    if out_w > MAX_CROP_WIDTH:
+        scale = MAX_CROP_WIDTH / float(out_w)
+        out_w = MAX_CROP_WIDTH
+        out_h = max(1, int(out_h * scale))
+
+    vf_parts = [f"fps={fps:.6f}:round=near", f"crop={cw}:{ch}:{cx}:{cy}"]
+    if out_w != cw or out_h != ch:
+        vf_parts.append(f"scale={out_w}:{out_h}:flags=bilinear")
+
+    cmd = [ffmpeg_exe, "-hide_banner", "-loglevel", "error", "-nostdin"]
+    if start_seconds > 0.0:
+        cmd.extend(["-ss", f"{start_seconds:.3f}"])
+    if end_seconds is not None and end_seconds > start_seconds:
+        cmd.extend(["-t", f"{(float(end_seconds) - start_seconds):.3f}"])
+    cmd.extend([
+        "-threads", "0",
+        "-i", video_path,
+        "-an", "-sn",
+        "-vf", ",".join(vf_parts),
+        "-frames:v", str(max(1, total_steps)),
+        "-f", "rawvideo",
+        "-pix_fmt", "bgr24",
+        "-",
+    ])
+    frame_bytes = out_w * out_h * 3
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=max(frame_bytes * 4, 1024 * 1024),
+            **subprocess_hidden_kwargs(),
+        )
+    except OSError:
+        return None
+    return proc, out_w, out_h, frame_bytes
 
 
 def transcribe_video_ocr(video_path, *, region="bottom", fps=None, ocr_engine=None, start_seconds=0.0, end_seconds=None, on_progress=None, language="auto", **kwargs):
@@ -1103,6 +1280,77 @@ def transcribe_video_ocr(video_path, *, region="bottom", fps=None, ocr_engine=No
         def samples():
             prev_hash = None
             read_count = 0
+            pipe_info = None
+            use_ffmpeg_pipe = (
+                "frame_read_mode" not in kwargs
+                and isinstance(cap, cv2.VideoCapture)
+                and total_steps >= 8
+                and os.getenv("CAPCAP_OCR_FFMPEG_PIPE", "1").strip().lower() not in ("0", "false", "no", "off")
+            )
+            if use_ffmpeg_pipe:
+                vid_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+                vid_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+                pipe_info = _iter_ffmpeg_cropped_frames(
+                    video_path,
+                    width=vid_w,
+                    height=vid_h,
+                    region=region,
+                    fps=fps,
+                    start_seconds=start_seconds,
+                    end_seconds=end_seconds,
+                    total_steps=total_steps,
+                )
+
+            if pipe_info is not None:
+                proc, out_w, out_h, frame_bytes = pipe_info
+                frame_reader.strategy = "ffmpeg_cropped_pipe"
+                try:
+                    stdout = proc.stdout
+                    while stdout is not None:
+                        timestamp = start_seconds + read_count * frame_interval
+                        if end_seconds is not None and timestamp > float(end_seconds):
+                            break
+                        if duration > 0 and timestamp > float(duration):
+                            break
+                        decode_started = time.perf_counter()
+                        buf = stdout.read(frame_bytes)
+                        profiling["seek_decode"] += time.perf_counter() - decode_started
+                        if not buf or len(buf) < frame_bytes:
+                            break
+                        read_count += 1
+                        cropped = np.frombuffer(buf, dtype=np.uint8).reshape((out_h, out_w, 3))
+                        change_started = time.perf_counter()
+                        cur_hash = _crop_hash(cropped)
+                        cur_active = int(np.count_nonzero(cur_hash)) if cur_hash is not None else 0
+                        unchanged = prev_hash is not None and _hamming_distance(cur_hash, prev_hash) < EXACT_HASH_THRESHOLD
+                        profiling["change_detection"] += time.perf_counter() - change_started
+
+                        if unchanged:
+                            yield timestamp, "repeat" if cur_active else "empty_repeat", None
+                            continue
+                        prev_hash = cur_hash
+                        blank_started = time.perf_counter()
+                        is_blank = _is_blank_region(cropped)
+                        profiling["blank_detection"] += time.perf_counter() - blank_started
+                        if is_blank:
+                            yield timestamp, "blank", None
+                        else:
+                            yield timestamp, "ocr", cropped.copy()
+                finally:
+                    try:
+                        if proc.stdout:
+                            proc.stdout.close()
+                    except Exception:
+                        pass
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=2)
+                    except Exception:
+                        pass
+                if read_count > 0:
+                    return
+                frame_reader.strategy = None
+
             while True:
                 timestamp = start_seconds + read_count * frame_interval
                 if end_seconds is not None and timestamp > float(end_seconds):

@@ -434,6 +434,7 @@ def show_model_settings_dialog(gui, *, remote_mode: bool):
     quality_combo.addItem(t("Fast (224 px)"), "fast")
     quality_combo.addItem(t("Balanced (416 px)"), "balanced")
     quality_combo.addItem(t("Standard (736 px, recommended)"), "standard")
+    quality_combo.addItem(t("Adaptive (tracking + retry)"), "adaptive")
     quality_combo.setCurrentIndex(quality_combo.findData(ocr_quality()))
     quality_combo.setToolTip(t("Lower settings run faster but may miss small or faint subtitles."))
     trans_layout.addWidget(quality_label)
@@ -921,13 +922,13 @@ def show_model_settings_dialog(gui, *, remote_mode: bool):
             }
         elif new_provider == "google_ai_studio":
             gui.settings.setValue("google_ai_studio_api_key", new_key)
-            gui.settings.setValue("google_ai_studio_model", new_model or "gemini-3.7-flash")
+            gui.settings.setValue("google_ai_studio_model", new_model or "gemini-3.1-flash-lite")
             gui.settings.setValue("google_ai_studio_base_url", new_base_url or "https://generativelanguage.googleapis.com/v1beta/openai/")
             updates = {
                 "AI_POLISHER_PROVIDER": "google_ai_studio",
                 "OPENAI_PROVIDER": "google_ai_studio",
                 "GOOGLE_AI_STUDIO_API_KEY": new_key,
-                "GOOGLE_AI_STUDIO_MODEL": new_model or "gemini-3.7-flash",
+                "GOOGLE_AI_STUDIO_MODEL": new_model or "gemini-3.1-flash-lite",
                 "GOOGLE_AI_STUDIO_BASE_URL": new_base_url or "https://generativelanguage.googleapis.com/v1beta/openai/",
                 "CAPCAP_TRANSLATION_PRESET_ID": new_preset,
             }

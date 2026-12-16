@@ -545,6 +545,7 @@ class HybridTranscriptDialog(QDialog):
             self.ocr_quality_combo.addItem(t("Standard"), "standard")
             self.ocr_quality_combo.addItem(t("Balanced"), "balanced")
             self.ocr_quality_combo.addItem(t("Fast"), "fast")
+            self.ocr_quality_combo.addItem(t("Adaptive (tracking + retry)"), "adaptive")
             current_quality = str(os.getenv("OCR_QUALITY", "standard") or "standard").strip().lower()
             qual_idx = self.ocr_quality_combo.findData(current_quality)
             self.ocr_quality_combo.setCurrentIndex(qual_idx if qual_idx >= 0 else 0)

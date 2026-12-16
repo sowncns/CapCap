@@ -49,6 +49,9 @@ def supports_encoder(ffmpeg, encoder):
     key = (os.path.abspath(ffmpeg), encoder)
     if key in ENCODER_CACHE:
         return ENCODER_CACHE[key]
+    if encoder == "h264_nvenc" and os.getenv("CAPCAP_DEVICE", "").strip().lower() == "cpu":
+        ENCODER_CACHE[key] = False
+        return False
     supported = False
     try:
         # Test actual device initialization and encode parameters. Merely being

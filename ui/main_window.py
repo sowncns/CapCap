@@ -11336,6 +11336,7 @@ class VideoTranslatorGUI(QMainWindow):
         ocr_quality_combo.addItem(t("Standard (Default)"), "standard")
         ocr_quality_combo.addItem(t("Balanced"), "balanced")
         ocr_quality_combo.addItem(t("Fast"), "fast")
+        ocr_quality_combo.addItem(t("Adaptive (tracking + retry)"), "adaptive")
         current_ocr_quality = str(os.getenv("OCR_QUALITY", "standard") or "standard").strip().lower()
         quality_index = ocr_quality_combo.findData(current_ocr_quality)
         ocr_quality_combo.setCurrentIndex(quality_index if quality_index >= 0 else 0)

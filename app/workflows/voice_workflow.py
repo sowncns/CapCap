@@ -1611,6 +1611,20 @@ class VoiceWorkflow:
             if job["provider"] == "omnivoice" and (omnivoice_failure_event.is_set() or _is_stopped()):
                 raise RuntimeError("OmniVoice synthesis was stopped.")
             output_path = str(job["wav_path"])
+            try:
+                from native_accel import is_speakable_tts_text
+            except ImportError:
+                from app.native_accel import is_speakable_tts_text
+            # Every provider gets silence for text with no letters/digits (".", "…").
+            # Only bundled Piper voices are Vietnamese/English-only, so only they
+            # also skip untranslated kana/hanzi fragments such as "こ." or "あ.".
+            # Edge/CapCut/ElevenLabs may legitimately speak Chinese/Japanese/Korean.
+            tts_lang = "vi" if job["provider"] == "piper" else "auto"
+            if not is_speakable_tts_text(job.get("text"), tts_lang):
+                seg_idx = int(job["idx"])
+                target_dur = max(0.2, float(segments[seg_idx].get("end", 0.0)) - float(segments[seg_idx].get("start", 0.0)))
+                self._write_silence_wav(output_path, target_dur)
+                return output_path
             if job["provider"] == "elevenlabs":
                 # ThreadPoolExecutor may start a queued job before the coordinator
                 # observes another job's exception. Stop it before it can issue a

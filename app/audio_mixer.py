@@ -6,6 +6,8 @@ import wave
 import numpy as np
 import soundfile as sf
 
+from native_accel import mix_gain
+
 from runtime_paths import bin_path, subprocess_hidden_kwargs, subprocess_text_kwargs
 
 
@@ -1072,8 +1074,8 @@ def mix_audio_tracks(
             audio = audio[:requested_samples]
 
         linear_gain = float(volume / 100.0)
-        if abs(linear_gain - 1.0) > 0.001:
-            audio = audio * linear_gain
+        if abs(linear_gain - 1.0) <= 0.001:
+            linear_gain = 1.0
 
         render_end_ms = start_ms + int(len(audio) * 1000 / sample_rate)
         max_end_ms = max(max_end_ms, render_end_ms, end_ms)
@@ -1083,7 +1085,7 @@ def mix_audio_tracks(
         if required > len(base_buffer):
             padding = [(0, required - len(base_buffer))] + [(0, 0)] * len(shape)
             base_buffer = np.pad(base_buffer, padding)
-        base_buffer[start_sample:end_sample] += audio
+        mix_gain(base_buffer[start_sample:end_sample], audio, linear_gain)
         has_audio = True
 
     if not has_audio or max_end_ms <= 0:

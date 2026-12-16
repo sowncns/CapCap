@@ -2411,6 +2411,7 @@ VI_TRANSLATIONS: dict[str, str] = {
     "Quality:": "Chất lượng:",
     "Standard": "Tiêu chuẩn",
     "Standard (Default)": "Tiêu chuẩn (Mặc định)",
+    "Adaptive (tracking + retry)": "Tự thích ứng (theo dõi và quét lại)",
     "Fast": "Nhanh",
     "FPS:": "FPS:",
     "1 FPS": "1 FPS",
