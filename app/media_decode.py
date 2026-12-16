@@ -20,6 +20,14 @@ import numpy as np
 import soundfile as sf
 
 try:
+    from capcap_rust_accel import ThumbnailCache, waveform_block as _native_waveform
+except (ImportError, OSError):
+    _native_waveform = None
+    _THUMBNAILS = None
+else:
+    _THUMBNAILS = ThumbnailCache(16 * 1024 * 1024)
+
+try:
     import av
     import av.error
 except ImportError:
@@ -576,6 +584,32 @@ def iter_video_thumbnails(
         step = len(timestamps) / float(max_thumbnails)
         timestamps = [timestamps[int(i * step)] for i in range(max_thumbnails)]
 
+    # Seeking depends on the preceding target. Cache complete requests only,
+    # including their order, decode mode and byte budget.
+    cache_key = None
+    if _THUMBNAILS is not None and len(timestamps) <= 120 and max_bytes <= 8 * 1024 * 1024:
+        try:
+            stat = os.stat(path)
+            cache_key = repr((os.path.realpath(path), stat.st_ino, stat.st_mtime_ns,
+                              stat.st_size, width, keyframe_only, max_bytes, tuple(map(float, timestamps))))
+        except OSError:
+            pass
+    if cache_key is not None:
+        cached = _THUMBNAILS.get(cache_key)
+        if cached is not None:
+            for pts, h, w, data in cached:
+                yield pts, np.frombuffer(data, dtype=np.uint8).reshape(h, w, 3).copy()
+            return
+    snapshots = []
+    for pts, rgb in _decode_thumbnails(path, timestamps, width, max_bytes, keyframe_only):
+        if cache_key is not None:
+            snapshots.append((pts, rgb.shape[0], rgb.shape[1], rgb.tobytes()))
+        yield pts, rgb
+    if cache_key is not None and snapshots:
+        _THUMBNAILS.put(cache_key, snapshots)
+
+
+def _decode_thumbnails(path, timestamps, width, max_bytes, keyframe_only):
     container = None
     try:
         container = av.open(path)
@@ -705,6 +739,19 @@ def iter_video_thumbnails(
                 pass
 
 
+def _accumulate_waveform(block, offset, scale, span, peaks, energy, counts):
+    """Update the envelope in sample order without allocating per-sample indices in Rust."""
+    if (_native_waveform is not None and block.dtype == np.float32
+            and block.ndim == 1 and block.flags.c_contiguous and len(peaks)):
+        return _native_waveform(block, offset, scale, span, peaks, energy, counts)
+    absolute = np.abs(block)
+    indices = np.minimum(len(peaks) - 1, ((offset + np.arange(len(block))) * scale) // span)
+    np.maximum.at(peaks, indices, absolute)
+    np.add.at(energy, indices, block.astype(np.float64) ** 2)
+    np.add.at(counts, indices, 1)
+    return float(np.max(absolute)) if len(block) else 0.0
+
+
 def build_waveform(
     path: str,
     *,
@@ -760,18 +807,9 @@ def build_waveform(
                 if block.ndim > 1:
                     block = _downmix_to_mono(block)
 
-                abs_block = np.abs(block)
-                block_peak = float(np.max(abs_block)) if len(abs_block) > 0 else 0.0
-                if block_peak > global_peak:
-                    global_peak = block_peak
-
-                sample_indices = offset + np.arange(len(block))
-                bucket_indices = np.minimum(num_buckets - 1, sample_indices // chunk_size)
-
-                np.maximum.at(bucket_peaks, bucket_indices, abs_block)
-                np.add.at(bucket_sum_sq, bucket_indices, block.astype(np.float64) ** 2)
-                np.add.at(bucket_counts, bucket_indices, 1)
-
+                block_peak = _accumulate_waveform(
+                    block, offset, 1, chunk_size, bucket_peaks, bucket_sum_sq, bucket_counts)
+                global_peak = max(global_peak, block_peak)
                 offset += count
 
             if global_peak <= 0.0:
@@ -925,12 +963,8 @@ def build_waveform(
                     bucket_sum_sq[b_start] += float(np.dot(arr64, arr64))
                     bucket_counts[b_start] += n
                 else:
-                    s_indices = sample_offset + np.arange(n)
-                    b_indices = np.minimum(num_buckets - 1, s_indices // chunk_size)
-
-                    np.maximum.at(bucket_peaks, b_indices, abs_arr)
-                    np.add.at(bucket_sum_sq, b_indices, arr.astype(np.float64) ** 2)
-                    np.add.at(bucket_counts, b_indices, 1)
+                    _accumulate_waveform(arr, sample_offset, 1, chunk_size,
+                                         bucket_peaks, bucket_sum_sq, bucket_counts)
 
                 sample_offset += n
 
@@ -1000,18 +1034,9 @@ def build_waveform(
             if len(block) == 0:
                 break
 
-            abs_block = np.abs(block)
-            block_peak = float(np.max(abs_block)) if len(abs_block) > 0 else 0.0
-            if block_peak > global_peak:
-                global_peak = block_peak
-
-            sample_indices = offset + np.arange(len(block))
-            bucket_indices = np.minimum(num_buckets - 1, sample_indices // chunk_size)
-
-            np.maximum.at(bucket_peaks, bucket_indices, abs_block)
-            np.add.at(bucket_sum_sq, bucket_indices, block.astype(np.float64) ** 2)
-            np.add.at(bucket_counts, bucket_indices, 1)
-
+            block_peak = _accumulate_waveform(
+                block, offset, 1, chunk_size, bucket_peaks, bucket_sum_sq, bucket_counts)
+            global_peak = max(global_peak, block_peak)
             offset += count
 
         if global_peak <= 0.0:
@@ -1107,12 +1132,8 @@ def build_waveform_window(
                 if n == 0:
                     break
 
-                sample_idx = local_offset + np.arange(n, dtype=np.int64)
-                b_idx = np.clip((sample_idx * buckets) // win_samples, 0, buckets - 1)
-                np.maximum.at(b_peaks, b_idx, np.abs(mono))
-                np.add.at(b_sum_sq, b_idx, mono.astype(np.float64) ** 2)
-                np.add.at(b_counts, b_idx, 1)
-
+                _accumulate_waveform(mono, local_offset, buckets, win_samples,
+                                     b_peaks, b_sum_sq, b_counts)
                 local_offset += n
                 remaining -= n
 

@@ -122,9 +122,11 @@ class _STFT:
 
     def istft(self, x, freq_pad=None):
         planes = np.ascontiguousarray(x, dtype=np.float32).reshape(-1, 2, DIM_F, DIM_T)
+        return self._inverse_channels(planes, freq_pad).reshape(-1, 2, self.chunk_size)
+
+    def _inverse_channels(self, planes, freq_pad=None):
         if freq_pad is None and hasattr(_rust_mod, "mdx_transform"):
-            audio = _rust_mod.mdx_transform(planes.reshape(len(planes), -1), self.window_stft, True)
-            return audio.reshape(-1, 2, self.chunk_size)
+            return _rust_mod.mdx_transform(planes.reshape(len(planes), -1), self.window_stft, True)
 
         span = self.chunk_size + N_FFT
         center = slice(N_FFT // 2, -N_FFT // 2)
@@ -146,7 +148,28 @@ class _STFT:
             for t, frame in enumerate(frames):
                 signal[t*HOP:t*HOP + N_FFT] += frame
             output[i] = signal[center] / self._norm
-        return output.reshape(-1, 2, self.chunk_size)
+        return output
+
+
+def _instrumental_mono(session, model, mix, start, end):
+    """Keep stereo context for MDX, reconstruct only the channel written to disk."""
+    trim = model.n_fft // 2
+    stride = model.chunk_size - 2 * trim
+    result = np.empty(end - start, dtype=np.float32)
+    window = np.empty((1, 2, model.chunk_size), dtype=np.float32)
+    for offset in range(start // stride * stride, end, stride):
+        left = max(0, offset - trim)
+        right = min(mix.shape[1], offset + stride + trim)
+        dest = left - offset + trim
+        window.fill(0)
+        window[0, :, dest:dest + right - left] = mix[:, left:right]
+        # Release each 12 MiB spectrum before starting the next window.
+        prediction = session.run(None, {"input": model.stft(window)})[0]
+        mono = model._inverse_channels(prediction[:, :2])[0]
+        del prediction
+        lo, hi = max(start, offset), min(end, offset + stride)
+        result[lo-start:hi-start] = mono[trim+lo-offset:trim+hi-offset]
+    return result
 
 
 def separate_vocals(audio_path: str, output_dir: str, on_progress=None):
@@ -224,56 +247,12 @@ def separate_vocals(audio_path: str, output_dir: str, on_progress=None):
                     cmix = cmix[:2]
 
                 n_sample = cmix.shape[1]
-                trim = model.n_fft // 2
-                gen_size = model.chunk_size - 2 * trim
-                pad = gen_size - n_sample % gen_size
-                if pad == gen_size:
-                    pad = 0
-
-                mix_p = np.concatenate([
-                    np.zeros((2, trim), dtype=np.float32),
-                    cmix,
-                    np.zeros((2, pad), dtype=np.float32),
-                    np.zeros((2, trim), dtype=np.float32),
-                ], axis=1)
-
-                mix_waves = []
-                i = 0
-                while i < n_sample + pad:
-                    waves = mix_p[:, i:i + model.chunk_size]
-                    mix_waves.append(waves)
-                    i += gen_size
-
-                if not mix_waves:
-                    continue
-
-                mix_waves = np.array(mix_waves, dtype=np.float32)
-                spek = model.stft(mix_waves)
-                # On 6GB/8GB GPUs (like RTX 2060/3060), running batches >= 3 with large
-                # (4, 3072, 256) spectrograms exceeds VRAM and causes severe PCIe memory
-                # thrashing/paging, making GPU take 120s+ instead of <1s.
-                # Executing slice-by-slice keeps peak VRAM usage strictly under 1.5GB,
-                # ensuring execution stays entirely in fast GDDR6 VRAM without spillover.
-                if len(spek) > 1:
-                    preds = []
-                    for b_idx in range(len(spek)):
-                        pred_slice = session.run(None, {"input": spek[b_idx : b_idx + 1]})[0]
-                        preds.append(pred_slice)
-                    spec_pred = np.concatenate(preds, axis=0)
-                else:
-                    spec_pred = session.run(None, {"input": spek})[0]
-                tar_waves = model.istft(spec_pred)
-
-                tar_signal = tar_waves[:, :, trim:-trim]
-                tar_signal = tar_signal.transpose(1, 0, 2).reshape(2, -1)
-                tar_signal = tar_signal[:, :n_sample]
-
                 valid_start = 0 if chunk_idx == 0 else margin
                 valid_end = n_sample if chunk_idx == total_chunks - 1 else n_sample - margin
                 if margin == 0:
                     valid_end = n_sample
 
-                inst_chunk = tar_signal[0, valid_start:valid_end]
+                inst_chunk = _instrumental_mono(session, model, cmix, valid_start, valid_end)
                 orig_chunk = cmix[0, valid_start:valid_end]
                 vocal_chunk = orig_chunk - inst_chunk
 

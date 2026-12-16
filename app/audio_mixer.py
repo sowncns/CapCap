@@ -6,7 +6,7 @@ import wave
 import numpy as np
 import soundfile as sf
 
-from native_accel import mix_gain
+from native_accel import duck_mono_16k, mix_gain, mix_loop, stretch_into
 
 from runtime_paths import bin_path, subprocess_hidden_kwargs, subprocess_text_kwargs
 
@@ -609,6 +609,10 @@ def _apply_timeline_ducking(
     if not ducking_ranges:
         return background_audio
 
+    accelerated = duck_mono_16k(background_audio, ducking_ranges, duck_amount_db, attack_ms, release_ms)
+    if accelerated is not None:
+        return accelerated
+
     processed = background_audio
     for duck_start, duck_end in ducking_ranges:
         clip = processed[duck_start:duck_end]
@@ -1058,34 +1062,29 @@ def mix_audio_tracks(
                 clip = audio[src_start:src_end]
                 count = out_end - out_start
                 if count > 0 and len(clip) > 0:
-                    positions = np.linspace(0, len(clip) - 1, count)
-                    frames = np.arange(len(clip))
-                    warped_audio[out_start:out_end] = (
-                        np.interp(positions, frames, clip) if channels == 1 else
-                        np.column_stack([np.interp(positions, frames, channel) for channel in clip.T])
-                    )
+                    stretch_into(warped_audio[out_start:out_end], clip)
             audio = warped_audio
 
         requested_samples = int((end_ms - start_ms) * sample_rate / 1000) if end_ms > start_ms else 0
-        if bool(raw.get("loop", False)) and requested_samples > len(audio) and len(audio) > 0:
-            repeats = int(np.ceil(requested_samples / len(audio)))
-            audio = np.tile(audio, (repeats, 1) if shape else repeats)[:requested_samples]
-        elif requested_samples > 0 and len(audio) > requested_samples:
+        loop = bool(raw.get("loop", False)) and requested_samples > len(audio) > 0
+        if requested_samples > 0 and len(audio) > requested_samples:
             audio = audio[:requested_samples]
+        render_samples = requested_samples if loop else len(audio)
 
         linear_gain = float(volume / 100.0)
         if abs(linear_gain - 1.0) <= 0.001:
             linear_gain = 1.0
 
-        render_end_ms = start_ms + int(len(audio) * 1000 / sample_rate)
+        render_end_ms = start_ms + int(render_samples * 1000 / sample_rate)
         max_end_ms = max(max_end_ms, render_end_ms, end_ms)
         start_sample = int(start_ms * sample_rate / 1000)
-        end_sample = start_sample + len(audio)
+        end_sample = start_sample + render_samples
         required = max(end_sample, int(max_end_ms * sample_rate / 1000))
         if required > len(base_buffer):
             padding = [(0, required - len(base_buffer))] + [(0, 0)] * len(shape)
             base_buffer = np.pad(base_buffer, padding)
-        mix_gain(base_buffer[start_sample:end_sample], audio, linear_gain)
+        mix = mix_loop if loop else mix_gain
+        mix(base_buffer[start_sample:end_sample], audio, linear_gain)
         has_audio = True
 
     if not has_audio or max_end_ms <= 0:

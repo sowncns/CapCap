@@ -58,6 +58,30 @@ class TestOcrEnhancements(unittest.TestCase):
         self.assertEqual(engine.call_count, 2)
         self.assertIsNone(reader.anchor)
 
+    def test_adaptive_empty_confirmation_expires_and_preserves_new_text(self):
+        from types import SimpleNamespace
+        engine = MagicMock()
+        engine.text_det.limit_side_len = 736
+        sizes = []
+        def detect(image, **kwargs):
+            size = engine.text_det.limit_side_len
+            sizes.append(size)
+            if size == 736 and image.any():
+                return SimpleNamespace(txts=["Hello"], scores=[0.98])
+            return SimpleNamespace(txts=[])
+        engine.side_effect = detect
+        stats = dict(crop_preprocess=0, postprocess=0, ocr_inference=0, ocr_inference_samples=[])
+        reader = ocr_processor._AdaptiveOCR(engine, stats, "en")
+        image = np.zeros((135, 960, 3), dtype=np.uint8)
+        for ts in (0, 1, 2):
+            self.assertEqual(reader.read(image, ts), ([], []))
+        self.assertEqual(sizes, [416, 736, 416, 224, 416, 736])
+        self.assertEqual(reader.saved_retries, 1)
+        cv2.putText(image, "Hello World", (200, 70), 0, 1.5, (255, 255, 255), 3)
+        self.assertEqual(reader.read(image, 2.5)[0], ["Hello"])
+        self.assertEqual(sizes[-2:], [416, 736])
+        self.assertIsNone(reader.empty_reference)
+
     def test_windows_workers_auto_and_override(self):
         from ocr_quality import windows_ocr_workers
         with patch.dict(os.environ, WINDOWS_OCR_WORKERS="auto"):

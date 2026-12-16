@@ -311,7 +311,8 @@ class TestAlternateRangeTranscriptionWorker(unittest.TestCase):
         seen_quality = []
 
         def _fake_ocr(*args, **kwargs):
-            seen_quality.append(os.environ.get("OCR_QUALITY"))
+            seen_quality.append(kwargs.get("ocr_quality"))
+            self.assertEqual(os.environ.get("OCR_QUALITY"), "standard")
             return [{"start": 0.0, "end": 1.0, "text": "OCR line"}]
 
         mock_engine = MagicMock()

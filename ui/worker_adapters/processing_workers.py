@@ -270,29 +270,21 @@ class AlternateRangeTranscriptionWorker(QThread):
 
             engine = EngineRuntime()
             if self.engine_name == "ocr":
-                prev_ocr_quality = os.environ.get("OCR_QUALITY")
-                if self.ocr_quality:
-                    os.environ["OCR_QUALITY"] = self.ocr_quality
-                try:
-                    def _on_ocr_prog(pct: int, msg: str = "", detail: str = ""):
-                        self.progress.emit(int(pct), str(detail or msg or "Running OCR..."))
+                def _on_ocr_prog(pct: int, msg: str = "", detail: str = ""):
+                    self.progress.emit(int(pct), str(detail or msg or "Running OCR..."))
 
-                    segments = engine.transcribe_video_ocr(
-                        self.video_path,
-                        region=self.ocr_region,
-                        fps=self.ocr_fps,
-                        start_seconds=None if self.full_video else self.start_time,
-                        end_seconds=None if self.full_video else self.end_time,
-                        language=self.language,
-                        ocr_backend=self.ocr_backend,
-                        on_progress=_on_ocr_prog,
-                    )
-                finally:
-                    if self.ocr_quality:
-                        if prev_ocr_quality is None:
-                            os.environ.pop("OCR_QUALITY", None)
-                        else:
-                            os.environ["OCR_QUALITY"] = prev_ocr_quality
+                segments = engine.transcribe_video_ocr(
+                    self.video_path,
+                    region=self.ocr_region,
+                    fps=self.ocr_fps,
+                    start_seconds=None if self.full_video else self.start_time,
+                    end_seconds=None if self.full_video else self.end_time,
+                    language=self.language,
+                    ocr_backend=self.ocr_backend,
+                    on_progress=_on_ocr_prog,
+                    is_canceled=self.isInterruptionRequested,
+                    ocr_quality=self.ocr_quality,
+                )
 
                 if self.isInterruptionRequested():
                     self.completed.emit([], "canceled")

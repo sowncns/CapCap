@@ -362,6 +362,8 @@ class ProjectService:
         quality = ocr_quality()
         # Keep the original signature for existing standard and Windows OCR projects.
         extra = {"quality": quality} if backend == "rapidocr" and quality != "standard" else {}
+        if extra.get("quality") == "adaptive":
+            extra["adaptive_version"] = 2
         return self._hash_payload(
             {
                 # OCR text filtering and temporal merging are part of the

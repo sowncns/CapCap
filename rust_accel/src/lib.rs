@@ -6,6 +6,8 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use realfft::RealFftPlanner;
+mod media;
+mod timeline;
 
 // UVR-MDX stereo input: each channel has real and imaginary planes.
 // The model drops the Nyquist bin. Restore it as zero during synthesis.
@@ -208,6 +210,8 @@ fn clean_asr_segments<'py>(
 
 #[pymodule]
 fn capcap_rust_accel(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    timeline::register(m)?;
+    media::register(m)?;
     m.add_function(wrap_pyfunction!(stroke_mask, m)?)?;
     m.add_function(wrap_pyfunction!(mdx_transform, m)?)?;
     m.add_function(wrap_pyfunction!(mix_gain, m)?)?;

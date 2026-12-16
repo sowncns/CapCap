@@ -5,6 +5,7 @@ import difflib
 import math
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -202,15 +203,22 @@ def _get_lock():
     return _OCR_ENGINE_LOCK
 
 
+def _media_tool(name):
+    if os.name == "nt":
+        return os.path.join(bin_path("ffmpeg"), name + ".exe")
+    bundled = os.path.join(bin_path("ffmpeg"), name)
+    return bundled if os.access(bundled, os.X_OK) else shutil.which(name) or name
+
+
 def _ffmpeg_path():
-    return os.path.join(bin_path("ffmpeg"), "ffmpeg.exe")
+    return _media_tool("ffmpeg")
 
 
 def _probe_video_duration(video_path):
     """Read container metadata without decoding the entire video first."""
     try:
         result = subprocess.run(
-            [os.path.join(bin_path("ffmpeg"), "ffprobe.exe"), "-v", "error",
+            [_media_tool("ffprobe"), "-v", "error",
              "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(video_path)],
             capture_output=True, timeout=10, **subprocess_text_kwargs(),
         )
@@ -972,6 +980,22 @@ class _AdaptiveOCR:
         self.language = language
         self.anchor = None
         self.hits = self.retries = 0
+        self.empty_reference = None
+        self.saved_retries = 0
+
+    def _still_empty(self, image, timestamp):
+        """Only suppress a second pass after a recent full-resolution negative."""
+        if self.empty_reference is None:
+            return False
+        when, previous = self.empty_reference
+        if not 0 < timestamp - when < 2 or image.shape[:2] != previous:
+            return False
+        # Keep the high-resolution pass on dense light or dark strokes.
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))
+        strokes = cv2.max(cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel),
+                          cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel))
+        return np.count_nonzero(strokes > 60, axis=1).max() < min(36, gray.shape[1] * 0.04)
 
     def _track(self, image, timestamp):
         if self.anchor is None:
@@ -1025,9 +1049,16 @@ class _AdaptiveOCR:
                              language=self.language, return_scores=True, capture=raw)
 
         texts, scores = scan(DETECTOR_SIZES["balanced"])
+        if (not texts and self._still_empty(image, timestamp)
+                and not scan(DETECTOR_SIZES["fast"])[0]):
+            self.saved_retries += 1
+            return texts, scores
+        self.empty_reference = None
         if len(texts) != 1 or not scores or any(s is None or not (s >= 0.92) for s in scores):
             self.retries += 1
             texts, scores = scan(DETECTOR_SIZES["standard"])
+            if not texts:
+                self.empty_reference = timestamp, image.shape[:2]
         boxes = getattr(raw[-1], "boxes", None)
         if (len(texts) == 1 and scores and (scores[0] or 0) >= 0.94
                 and boxes is not None and len(boxes) == 1):
@@ -1037,16 +1068,17 @@ class _AdaptiveOCR:
         return texts, scores
 
 
-def _ordered_ocr_frames(samples, engine, workers, profiling, detector_size, language):
+def _ordered_ocr_frames(samples, engine, workers, profiling, detector_size, language, *, quality=None):
     """Bound lookahead and deliver all frames, including skips, in source order."""
     if workers == 1:
         adaptive = (_AdaptiveOCR(engine, profiling, language)
-                    if detector_size == DETECTOR_SIZES["adaptive"] and ocr_quality() == "adaptive"
+                    if detector_size == DETECTOR_SIZES["adaptive"] and ocr_quality(quality) == "adaptive"
                     else None)
         for timestamp, kind, crop in samples:
             result = None
             if adaptive and kind in ("blank", "empty_repeat"):
                 adaptive.anchor = None
+                adaptive.empty_reference = None
             if adaptive and crop is not None:
                 result = adaptive.read(crop, timestamp)
             elif crop is not None:
@@ -1054,7 +1086,7 @@ def _ordered_ocr_frames(samples, engine, workers, profiling, detector_size, lang
                                    language=language, return_scores=True)
             yield timestamp, kind, result
         if adaptive:
-            print(f"[OCR] Adaptive: tracked={adaptive.hits}, retries={adaptive.retries}")
+            print(f"[OCR] Adaptive: tracked={adaptive.hits}, retries={adaptive.retries}, saved={adaptive.saved_retries}")
         return
 
     def recognize(crop):
@@ -1251,8 +1283,8 @@ def transcribe_video_ocr(video_path, *, region="bottom", fps=None, ocr_engine=No
             profiling["engine_init"] = time.perf_counter() - engine_started
 
         detector_size = None
+        quality = ocr_quality(kwargs.get("ocr_quality"))
         if getattr(ocr_engine, "text_det", None) is not None:
-            quality = ocr_quality()
             detector_size = DETECTOR_SIZES[quality]
             print(f"[OCR] RapidOCR quality={quality}, detector short side={detector_size}px")
 
@@ -1388,8 +1420,10 @@ def transcribe_video_ocr(video_path, *, region="bottom", fps=None, ocr_engine=No
                     yield timestamp, "ocr", cropped
 
         for timestamp, kind, result in _ordered_ocr_frames(
-            samples(), ocr_engine, workers, profiling, detector_size, language
+            samples(), ocr_engine, workers, profiling, detector_size, language, quality=quality
         ):
+            if kwargs.get("is_canceled") and kwargs["is_canceled"]():
+                raise InterruptedError("canceled")
             sampled_count += 1
             if kind == "ocr":
                 texts, frame_scores = result

@@ -77,13 +77,29 @@ def _run_ffmpeg_command_with_progress_impl(command: list, total_duration: float 
     If on_progress is callable and total_duration is known (>0), parses
     out_time_us and speed to report real-time percentage and formatted progress.
     """
-    if not on_progress or not total_duration or total_duration <= 0:
-        return subprocess.run(command, capture_output=True, check=True, **_text_subprocess_run_kwargs())
-
+    report = bool(on_progress and total_duration and total_duration > 0)
     cmd = list(command)
-    cmd.insert(1, "-progress")
-    cmd.insert(2, "pipe:1")
-    cmd.insert(3, "-nostats")
+    if report:
+        cmd[1:1] = ["-progress", "pipe:1", "-nostats"]
+
+    if os.getenv("CAPCAP_RUST_FFMPEG", "1").lower() not in ("0", "off", "false"):
+        try:
+            from capcap_rust_accel import run_ffmpeg
+        except (ImportError, OSError):
+            pass
+        else:
+            code, stdout, stderr = run_ffmpeg(
+                [os.fsdecode(arg) for arg in cmd], float(total_duration) if report else 0.0,
+                on_progress if report else None,
+            )
+            if code:
+                raise subprocess.CalledProcessError(code, cmd, output=stdout, stderr=stderr)
+            if report:
+                on_progress(100, "Encoding video: 100% (Complete)")
+            return subprocess.CompletedProcess(cmd, code, stdout, stderr)
+
+    if not report:
+        return subprocess.run(command, capture_output=True, check=True, **_text_subprocess_run_kwargs())
 
     proc = subprocess.Popen(
         cmd,

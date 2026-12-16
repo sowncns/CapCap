@@ -140,3 +140,53 @@ def mix_gain(dst, src, gain):
         _rust_mod.mix_gain(dst.reshape(-1), src.reshape(-1), gain)
     else:
         dst += src if gain == 1.0 else src * gain
+
+
+def stretch_into(dst, src):
+    """Resample one nonempty timeline span into an existing float32 buffer."""
+    if not len(src) or not len(dst):
+        return
+    if len(src) == len(dst):
+        dst[:] = src
+    elif (hasattr(_rust_mod, "stretch_into") and src.dtype == dst.dtype == np.float32
+          and dst.flags.c_contiguous and src.flags.c_contiguous
+          and not np.shares_memory(src, dst)):
+        channels = 1 if src.ndim == 1 else src.shape[1]
+        _rust_mod.stretch_into(dst.reshape(-1), src.reshape(-1), channels)
+    else:
+        positions = np.linspace(0, len(src) - 1, len(dst))
+        frames = np.arange(len(src))
+        if src.ndim == 1:
+            dst[:] = np.interp(positions, frames, src)
+        else:
+            for channel, samples in enumerate(src.T):
+                dst[:, channel] = np.interp(positions, frames, samples)
+
+
+def mix_loop(dst, src, gain):
+    """Mix a repeated clip without materializing a full-length music track."""
+    if not len(src):
+        return
+    if (hasattr(_rust_mod, "mix_loop") and src.dtype == dst.dtype == np.float32
+            and src.flags.c_contiguous and dst.flags.c_contiguous
+            and not np.shares_memory(src, dst)):
+        _rust_mod.mix_loop(dst.reshape(-1), src.reshape(-1), gain)
+        return
+    for start in range(0, len(dst), len(src)):
+        part = dst[start:start + len(src)]
+        mix_gain(part, src[:len(part)], gain)
+
+
+def duck_mono_16k(audio, ranges, db, attack, release):
+    if (not hasattr(_rust_mod, "duck_mono_16k") or audio.frame_rate != 16000
+            or audio.channels != 1 or audio.sample_width != 2
+            or not np.little_endian):
+        return None
+    # The first PyDub slice rounds the track to a whole millisecond, padding
+    # the last partial frame with silence or trimming it as needed.
+    if len(audio.raw_data) != len(audio) * 32:
+        audio = audio[:]
+    pcm = np.frombuffer(audio.raw_data, dtype=np.int16).copy()
+    _rust_mod.duck_mono_16k(pcm, ranges, 10.0 ** (float(db) / 20.0),
+                            max(0, attack), max(0, release))
+    return audio._spawn(pcm.tobytes())
