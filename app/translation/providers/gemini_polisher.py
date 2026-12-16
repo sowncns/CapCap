@@ -68,7 +68,7 @@ class OpenAICompatiblePolisherProvider:
         prompt_chars = sum(len(message.get("content") or "") for message in kwargs["messages"])
         self._log_request(
             f"START operation={operation} attempt={attempt}/{max_retries} model={kwargs['model']} "
-            f"max_tokens={kwargs['max_tokens']} timeout={kwargs['timeout']}s "
+            f"max_tokens={kwargs.get('max_completion_tokens',kwargs.get('max_tokens'))} timeout={kwargs['timeout']}s "
             f"reasoning_effort={kwargs.get('reasoning_effort', '-')} "
             f"num_ctx={kwargs.get('extra_body', {}).get('options', {}).get('num_ctx', '-')} "
             f"prompt_chars={prompt_chars} sdk_max_retries={getattr(client, 'max_retries', None)}"
@@ -169,6 +169,12 @@ class OpenAICompatiblePolisherProvider:
                 print(f"[{self.display_name}] Effective reasoning_effort: {reasoning_effort}")
                 self._logged_reasoning_effort = True
             kwargs["reasoning_effort"] = reasoning_effort
+        elif self.base_url.rstrip("/") == "https://api.openai.com/v1" and self.model_name.startswith("gpt-5"):
+            kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
+            kwargs["reasoning_effort"] = "low"
+        elif self.base_url.rstrip("/") == "https://api.anthropic.com/v1":
+            # Claude models choose their own sampling defaults.
+            return kwargs
         elif is_reasoning_model:
             kwargs["reasoning_effort"] = "low"
         else:

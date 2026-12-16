@@ -7,7 +7,8 @@ import os
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QColor
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import QMediaPlayer
+from ui.audio_output_device import SystemAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -207,15 +208,9 @@ class HybridTranscriptDialog(QDialog):
         self._preview_seek_timer.setInterval(150)
         self._preview_seek_timer.timeout.connect(self._seek_preview_frame_for_selected_cluster)
         self._clip_player = QMediaPlayer(self)
-        self._clip_audio = QAudioOutput(self)
+        self._clip_audio = SystemAudioOutput(self)
         self._clip_audio.setVolume(1.0)
         self._clip_audio.setMuted(False)
-        try:
-            from PySide6.QtMultimedia import QMediaDevices
-
-            self._clip_audio.setDevice(QMediaDevices.defaultAudioOutput())
-        except Exception:
-            pass
         self._clip_player.setAudioOutput(self._clip_audio)
         self._clip_player.setVideoOutput(self.video_widget)
         self._clip_player.positionChanged.connect(self._on_clip_position_changed)

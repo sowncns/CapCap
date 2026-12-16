@@ -3,7 +3,8 @@ import re
 from threading import Event
 
 from PySide6.QtCore import QObject, QRunnable, QSignalBlocker, QThreadPool, QTimer, Qt, QUrl, Signal, Slot
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import QMediaPlayer
+from ui.audio_output_device import SystemAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import (
@@ -19,7 +20,6 @@ from services.recap_render import (
 )
 from services.recap_voice import current_clip_path
 from widgets.translation_progress_dialog import TranslationProgressDialog
-from ui.help import bind_help, create_help_button
 from ui.widgets.recap_timeline import SYNC_TOLERANCE_MS, RecapSourceTimeline, RecapSpan, RecapTimeline, timecode
 
 
@@ -127,7 +127,6 @@ class RecapStudioController(QObject):
         self._following_playhead = False
 
         self.dialog = QDialog(self.gui)
-        bind_help(self.dialog, "recap_studio.dialog")
         self.dialog.setObjectName("recapStudioDialog")
         self.dialog.setStyleSheet("QDialog#recapStudioDialog { background: #101826; }")
         self.dialog.setWindowTitle(t("Recap studio"))
@@ -151,7 +150,6 @@ class RecapStudioController(QObject):
         self.use_btn = QPushButton(t("Open recap as a new project"))
         self.use_btn.clicked.connect(self.render)
         actions.addWidget(self.use_btn)
-        actions.addWidget(create_help_button(self.dialog, "recap_studio.dialog"))
         layout.addLayout(actions)
         self.voice_progress_row = QWidget()
         voice_progress = QHBoxLayout(self.voice_progress_row)
@@ -292,7 +290,7 @@ class RecapStudioController(QObject):
         self.gui.media_player.pause()
         if self.player is None:
             self.player = QMediaPlayer(self.dialog)
-            self.audio_output = QAudioOutput(self.player)
+            self.audio_output = SystemAudioOutput(self.player)
             self.player.setAudioOutput(self.audio_output)
             video = QVideoWidget(self.dialog)
             video.setMinimumSize(340, 245)

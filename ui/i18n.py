@@ -543,6 +543,8 @@ VI_TRANSLATIONS: dict[str, str] = {
     "CapCap Video Translator": "Công cụ dịch video CapCap",
     "+ New Project": "+ Dự án mới",
     "Recent Projects": "Dự án gần đây",
+    "Search projects": "Tìm dự án",
+    "No matching projects": "Không tìm thấy dự án phù hợp",
     "Checking project cache...": "Đang kiểm tra bộ đệm dự án...",
     "Project cache ready!": "Bộ đệm dự án đã sẵn sàng!",
     "Ready to open project!": "Sẵn sàng mở dự án!",

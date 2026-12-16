@@ -7,7 +7,8 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QMetaObject, QObject, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import QMediaPlayer
+from ui.audio_output_device import SystemAudioOutput
 
 from app.services.time_warp_service import TimeWarpService
 from runtime_paths import asset_path, bin_path, subprocess_hidden_kwargs, temp_path
@@ -260,7 +261,7 @@ class QtMediaPlayerBackend(QObject):
         self.backend_name = "qt"
         self.video_view = video_view
         self._player = QMediaPlayer()
-        self._audio_output = QAudioOutput()
+        self._audio_output = SystemAudioOutput()
         self._player.setAudioOutput(self._audio_output)
         if isinstance(video_view, VideoView):
             self._player.setVideoOutput(video_view.video_item)
@@ -653,7 +654,7 @@ class MpvMediaPlayerBackend(QObject):
                 pass
 
         # --- Original audio sidecar ---
-        self._original_output = QAudioOutput()
+        self._original_output = SystemAudioOutput()
         self._original_output.setVolume(1.0)
         self._original_player = QMediaPlayer()
         self._original_player.setAudioOutput(self._original_output)
@@ -662,7 +663,7 @@ class MpvMediaPlayerBackend(QObject):
         self._original_player.positionChanged.connect(self._on_original_position_changed)
 
         # --- Dubbed audio sidecar ---
-        self._dubbed_output = QAudioOutput()
+        self._dubbed_output = SystemAudioOutput()
         self._dubbed_output.setVolume(1.0)
         self._dubbed_player = QMediaPlayer()
         self._dubbed_player.setAudioOutput(self._dubbed_output)

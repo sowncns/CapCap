@@ -30,7 +30,6 @@ from runtime_paths import asset_path
 from widgets import MpvVideoView, VideoView
 from utils.icon_utils import load_icon
 from utils.media_backend import is_mpv_backend_available
-from ui.help import bind_help
 
 try:
     import shiboken6
@@ -1180,7 +1179,7 @@ def build_preview_panel(gui):
     gui.frame_preview_badge_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
     gui.frame_preview_badge_label.setStyleSheet(
         "QLabel { background: rgba(8, 14, 24, 0.86); border: 1px solid #35506d; "
-        "border-radius: 10px; padding: 4px 10px; color: #cfe6ff; font-weight: 700; }"
+        "border-radius: 10px; padding: 4px 10px; color: #f5f5f5; font-weight: 700; }"
     )
     gui.frame_preview_badge_label.hide()
     gui.frame_preview_status_label = QLabel("Exact frame preview updates here when available.")
@@ -1648,16 +1647,16 @@ def build_preview_panel(gui):
         "border-radius: 10px; padding: 8px 10px; font-weight: bold; font-size: 11px; }"
         "QPushButton:hover { background: #2d4665; border-color: #4575a8; }"
         "QPushButton:pressed { background: #182a3d; border-color: #6ee7d6; }"
-        "QPushButton:disabled { background: #182636; color: #8ea3bb; border-color: #29405d; }"
+        "QPushButton:disabled { background: #182636; color: #8ea3bb; border-color: #343940; }"
     )
     gui.timeline_layers_menu = QMenu(gui.timeline_layers_btn)
     gui.timeline_layers_menu.setStyleSheet(
-        "QMenu { background: #142030; color: #dbe5f3; border: 1px solid #2f4868; padding: 5px; }"
+        "QMenu { background: #142030; color: #f5f5f5; border: 1px solid #2f4868; padding: 5px; }"
         "QMenu::item { padding: 7px 24px 7px 10px; border-radius: 4px; }"
         "QMenu::item:selected { background: #203a56; color: #ffffff; }"
         "QMenu::item:disabled { color: #71839a; }"
         "QMenu::indicator { width: 14px; height: 14px; }"
-        "QMenu::indicator:unchecked { border: 1px solid #61758e; background: #0d1220; }"
+        "QMenu::indicator:unchecked { border: 1px solid #61758e; background: #101114; }"
         "QMenu::indicator:checked { border: 1px solid #6ee7d6; background: #1f8d83; }"
     )
     gui.timeline_layers_menu.aboutToShow.connect(
@@ -1669,7 +1668,7 @@ def build_preview_panel(gui):
         "border-radius: 8px; padding: 5px 6px; font-weight: bold; font-size: 11px; }"
         "QPushButton:hover { background: #2d4665; border-color: #4575a8; }"
         "QPushButton:pressed { background: #182a3d; border-color: #6ee7d6; }"
-        "QPushButton:disabled { background: #182636; color: #8ea3bb; border-color: #29405d; }"
+        "QPushButton:disabled { background: #182636; color: #8ea3bb; border-color: #343940; }"
     )
     gui.timeline_zoom_out_btn = QPushButton("-")
     gui.timeline_zoom_out_btn.setFixedWidth(30)
@@ -1722,12 +1721,12 @@ def build_preview_panel(gui):
         "border-radius: 10px; padding: 8px 10px; font-weight: bold; font-size: 11px; }"
         "QPushButton:hover { background: #2d4665; border-color: #4575a8; }"
         "QPushButton:pressed { background: #182a3d; border-color: #6ee7d6; }"
-        "QPushButton:disabled { background: #182636; color: #8ea3bb; border-color: #29405d; }"
+        "QPushButton:disabled { background: #182636; color: #8ea3bb; border-color: #343940; }"
     )
     gui.add_layer_btn.setEnabled(False)
     gui._layer_menu = QMenu(gui.add_layer_btn)
     gui._layer_menu.setStyleSheet(
-        "QMenu { background: #142030; color: #dbe5f3; border: 1px solid #2f4868; padding: 5px; }"
+        "QMenu { background: #142030; color: #f5f5f5; border: 1px solid #2f4868; padding: 5px; }"
         "QMenu::item { padding: 7px 24px 7px 10px; border-radius: 4px; }"
         "QMenu::item:selected { background: #203a56; color: #ffffff; }"
         "QMenu::item:disabled { color: #71839a; }"
@@ -2596,9 +2595,9 @@ def build_preview_panel(gui):
     # the splitter is dragged upward on a smaller window.
     workspace_widget.setMinimumHeight(350)
     # Keep the original practical minimum for the editor timeline.
-    timeline_card.setMinimumHeight(360)
+    timeline_card.setMinimumHeight(300)
     gui._responsive_workspace_minimum_height = 350
-    gui._responsive_timeline_minimum_height = 360
+    gui._responsive_timeline_minimum_height = 300
 
     gui.preview_timeline_splitter = QSplitter(Qt.Vertical)
     gui.preview_timeline_splitter.setObjectName("previewTimelineSplitter")
@@ -2762,16 +2761,5 @@ def build_preview_panel(gui):
     if initial_mode == "portrait":
         apply_workspace_layout_mode(gui, "portrait")
 
-    bind_help(gui.preview_card, "editor.preview_tools")
-    bind_help(gui.preview_blur_group_widget, "editor.preview_tools")
-    bind_help(gui.blur_add_btn, "editor.preview_tools")
-    bind_help(gui.add_logo_btn, "editor.preview_tools")
-    bind_help(gui.add_mask_btn, "editor.preview_tools")
-    bind_help(gui.add_text_btn, "editor.preview_tools")
-    bind_help(gui.add_background_btn, "editor.preview_tools")
-    bind_help(gui.ocr_region_btn, "editor.preview_tools")
-    bind_help(gui.ocr_translator_btn, "editor.preview_tools")
-    bind_help(gui.timeline, "editor.timeline")
-    bind_help(gui.inspector_stack, "editor.inspector")
 
     return right_panel

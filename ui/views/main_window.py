@@ -7,7 +7,6 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, Q
 from .advanced_tabs import build_advanced_group
 from .preview_panel import build_preview_panel
 from .start_panel import build_start_group
-from ui.help import bind_help, create_help_button, open_help, start_inspect_mode
 from ui.i18n import t
 
 
@@ -58,7 +57,6 @@ def build_main_window_ui(gui):
     # The first show event only finalizes geometry that Qt cannot know until
     # the window has a real viewport.
     gui.prepare_responsive_layout()
-    bind_help(gui, "editor.window")
 
 
 def _build_header_bar(gui):
@@ -73,7 +71,6 @@ def _build_header_bar(gui):
     from ui.controllers.supporter_controller import application_supporter_controller
     from ui.views.notification_center import NotificationBell
     gui.notification_bell = NotificationBell(application_supporter_controller(), header)
-    bind_help(gui.notification_bell, "launcher.notifications")
 
     logo_label = QLabel()
     logo_label.setFixedSize(34, 34)
@@ -91,7 +88,7 @@ def _build_header_bar(gui):
 
     brand_label = QLabel("CapCap")
     brand_label.setObjectName("heroTitle")
-    brand_label.setStyleSheet("color: #ffffff; font-size: 18px; font-weight: 800;")
+    brand_label.setStyleSheet("color: #7eaeff; font-size: 18px; font-weight: 800;")
     layout.addWidget(brand_label)
     gui.header_brand_label = brand_label
 
@@ -99,20 +96,20 @@ def _build_header_bar(gui):
     gui.project_title_label.setObjectName("statusHeadline")
     layout.addWidget(gui.project_title_label, 1)
     layout.addWidget(gui.notification_bell)
-    gui.run_all_btn.setMinimumHeight(42)
+    gui.run_all_btn.setMinimumHeight(36)
     layout.addWidget(gui.run_all_btn)
-    gui.export_btn.setObjectName("secondaryActionBtn")
-    gui.export_btn.setMinimumHeight(42)
-    layout.addWidget(gui.export_btn)
+    gui.export_btn.setObjectName("mainActionBtn")
+    gui.run_all_btn.setObjectName("secondaryActionBtn")
+    gui.export_btn.setMinimumHeight(36)
     gui.preview_5s_btn.setObjectName("secondaryActionBtn")
-    gui.preview_5s_btn.setMinimumHeight(42)
+    gui.preview_5s_btn.setMinimumHeight(36)
     gui.preview_5s_btn.setMinimumWidth(140)
     gui.preview_5s_btn.setToolTip("Render five seconds with final export subtitle styling")
     layout.addWidget(gui.preview_5s_btn)
 
     gui.toggle_panel_btn = QPushButton("Control")
     gui.toggle_panel_btn.setObjectName("secondaryActionBtn")
-    gui.toggle_panel_btn.setMinimumHeight(42)
+    gui.toggle_panel_btn.setMinimumHeight(36)
     gui.toggle_panel_btn.setMinimumWidth(180)
     gui.toggle_panel_btn.setToolTip("Toggle side panel")
     gui.toggle_panel_btn.setText("Controls")
@@ -123,8 +120,8 @@ def _build_header_bar(gui):
 
     gui.more_actions_btn = QPushButton("More")
     gui.more_actions_btn.setObjectName("secondaryActionBtn")
-    gui.more_actions_btn.setMinimumHeight(42)
-    gui.more_actions_btn.setMinimumWidth(180)
+    gui.more_actions_btn.setMinimumHeight(36)
+    gui.more_actions_btn.setMinimumWidth(96)
     more_menu = QMenu(gui.more_actions_btn)
     more_menu.setObjectName("headerMoreMenu")
 
@@ -152,22 +149,9 @@ def _build_header_bar(gui):
     gui.exit_project_action.triggered.connect(gui.exit_to_launcher)
     gui.settings_action = more_menu.addAction("Settings")
     gui.settings_action.triggered.connect(gui.open_model_settings_dialog)
-    gui.feedback_action = more_menu.addAction("Feedback")
-    gui.feedback_action.triggered.connect(gui.open_feedback_dialog)
-    more_menu.addSeparator()
-    gui.help_guide_action = more_menu.addAction(t("Help Guide (F1)"))
-    gui.help_guide_action.triggered.connect(lambda: open_help(None, context_widget=gui))
-    gui.inspect_ui_action = more_menu.addAction(t("Inspect UI (Shift+F1)"))
-    gui.inspect_ui_action.triggered.connect(lambda: start_inspect_mode(gui))
     gui.more_actions_btn.setMenu(more_menu)
     layout.addWidget(gui.more_actions_btn)
-    gui.help_btn = create_help_button(header, "editor.window", compact=False)
-    gui.help_btn.setFixedSize(42, 42)
-    layout.addWidget(gui.help_btn)
-    bind_help(gui.run_all_btn, "editor.run_all")
-    bind_help(gui.export_btn, "editor.export")
-    bind_help(gui.preview_5s_btn, "editor.preview_5s")
-    bind_help(gui.more_actions_btn, "editor.more_menu")
+    layout.addWidget(gui.export_btn)
     gui.titlebar_min_btn = None
     gui.titlebar_close_btn = None
     return header

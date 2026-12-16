@@ -95,6 +95,9 @@ class _PreviewAudioWorker(QObject):
         self.block_duration_ms = int(round(block_size * 1000.0 / sample_rate))
 
         self._sink: Optional[QAudioSink] = None
+        self._output_id = None
+        self._devices = None
+        self._device_timer = None
         self._io_device = None
         self._output_format: Optional[QAudioFormat] = None
         self._timer: Optional[QTimer] = None
@@ -154,11 +157,37 @@ class _PreviewAudioWorker(QObject):
     @Slot()
     def init_sink(self) -> None:
         """Initialize QAudioSink with default audio output device format."""
+        # Create the watcher after moveToThread, on the sink's own thread.
+        if self._devices is None:
+            self._devices = QMediaDevices(self)
+            self._device_timer = QTimer(self)
+            self._device_timer.setSingleShot(True)
+            self._device_timer.setInterval(200)
+            self._device_timer.timeout.connect(self._refresh_output)
+            self._devices.audioOutputsChanged.connect(self._device_timer.start)
+        self._refresh_output()
+
+    @Slot()
+    def _refresh_output(self) -> None:
+        if self._devices is None:
+            return
         try:
             device = QMediaDevices.defaultAudioOutput()
+            if self._sink is not None and not device.isNull() and self._output_id == device.id():
+                return
+            previous_rate = self.internal_sr
+            position = self._timeline_pos_ms
+            was_playing = self._is_playing
+            switching = self._output_id is not None
+            if self._timer is not None:
+                self._timer.stop()
+            if self._sink is not None:
+                self._sink.reset()
+                self._sink.deleteLater()
+                self._sink = self._io_device = self._output_id = None
+                self._timeline_pos_ms = position
             if device.isNull():
                 self.sinkReady.emit(False)
-                self.errorOccurred.emit("No default audio output device available")
                 return
 
             pref = device.preferredFormat()
@@ -191,7 +220,7 @@ class _PreviewAudioWorker(QObject):
             self.block_duration_ms = int(round(self.block_size * 1000.0 / self.internal_sr))
 
             # If tracks were configured prior to sink initialization, reopen readers with native sample rate
-            if self._tracks and self._readers:
+            if self._tracks and previous_rate != self.internal_sr:
                 self._pcm_cache.clear()
                 for p, reader in list(self._readers.items()):
                     try:
@@ -199,8 +228,7 @@ class _PreviewAudioWorker(QObject):
                     except Exception:
                         pass
                 readers = {}
-                for t in self._tracks:
-                    p = t["path"]
+                for p in {t["path"] for t in self._tracks}:
                     if os.path.exists(p):
                         try:
                             readers[p] = AudioReader(p, sample_rate=self.internal_sr)
@@ -209,14 +237,29 @@ class _PreviewAudioWorker(QObject):
                             self.errorOccurred.emit(f"Failed to reopen AudioReader for {p}: {exc}")
                 self._readers = readers
 
-            self._io_device = self._sink.start()
-
-            self._timer = QTimer(self)
+            if self._timer is None:
+                self._timer = QTimer(self)
+                self._timer.timeout.connect(self._on_timer_tick)
             self._timer.setInterval(self.block_duration_ms)
-            self._timer.timeout.connect(self._on_timer_tick)
-            self._sink_resampler = None
-            self.sinkReady.emit(True)
+            # Drop samples encoded for the previous device. Rebase at the
+            # audible timestamp, not at the end of the old output buffer.
+            self._reset_stream_position(position)
+            self._io_device = self._sink.start()
+            if not self._is_device_valid():
+                raise RuntimeError("Audio output did not open")
+            self._output_id = device.id()
+            self._is_playing = was_playing
+            if was_playing:
+                self._timer.start()
+            if not switching:
+                self.sinkReady.emit(True)
         except Exception as exc:
+            if self._sink is not None:
+                self._sink.stop()
+                self._sink.deleteLater()
+                self._sink = self._io_device = None
+            self._output_id = None
+            self._is_playing = False
             self.sinkReady.emit(False)
             self.errorOccurred.emit(f"Failed to initialize audio sink: {exc}")
 
@@ -306,18 +349,20 @@ class _PreviewAudioWorker(QObject):
                 t["target_gain"] = 0.0 if muted else max(0.0, min(2.0, gain))
                 break
 
-    @Slot(int)
-    def seek(self, timeline_ms: int) -> None:
-        """Seek playback to timeline millisecond."""
+    def _reset_stream_position(self, timeline_ms: int) -> None:
         self._timeline_pos_ms = max(0, int(timeline_ms))
-        self._timeline_pos_exact_ms = float(self._timeline_pos_ms)
-        self._media_read_sample = int(self._timeline_pos_ms * self.internal_sr / 1000.0)
+        self._media_read_sample = int(self._timeline_pos_exact_ms * self.internal_sr / 1000.0)
         self._generation_id += 1
         self._pending_write_bytes = b""
         self._tempo_fifo = np.empty(0, dtype=np.float32)
         self._tempo_graph = None
         self._tempo_in_pts = 0
         self._sink_resampler = None
+
+    @Slot(int)
+    def seek(self, timeline_ms: int) -> None:
+        """Seek playback to timeline millisecond."""
+        self._reset_stream_position(timeline_ms)
         if self._sink:
             self._sink.reset()
             self._io_device = self._sink.start() if self._is_playing else None
@@ -326,6 +371,10 @@ class _PreviewAudioWorker(QObject):
     @Slot()
     def play(self) -> None:
         """Start audio playback."""
+        if getattr(self, "_devices", None) is not None:
+            self._refresh_output()
+            if self._sink is None:
+                return
         if not self._is_playing:
             self._is_playing = True
             if self._sink and (not self._is_device_valid() or self._sink.state() == QAudio.StoppedState or self._io_device is None):
@@ -711,6 +760,11 @@ class _PreviewAudioWorker(QObject):
     @Slot()
     def close(self) -> None:
         """Release audio sink, timer, and readers."""
+        if self._device_timer is not None:
+            self._device_timer.stop()
+        if self._devices is not None:
+            self._devices.deleteLater()
+            self._devices = None
         self._is_playing = False
         if self._timer:
             self._timer.stop()

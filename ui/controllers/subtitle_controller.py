@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
 from worker_adapters import ContextExtractionWorker, RewriteTranslationWorker, TranscriptionWorker, TranslationWorker
 from services.gui_project_bridge import uses_original_subtitles
 from services.project_service import ProjectService
-from ui.help import bind_help, create_help_button
 from translation import (
     TranslationOrchestrator,
     clean_dialogue_context,
@@ -65,7 +64,6 @@ class TranslationPromptDialog(QDialog):
         self._apply_styles()
 
     def _init_ui(self):
-        bind_help(self, "translation_prompt.dialog")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
@@ -74,7 +72,6 @@ class TranslationPromptDialog(QDialog):
         title = QLabel("Review Translation & AI Prompt")
         title.setObjectName("dialogTitle")
         title_row.addWidget(title, 1)
-        title_row.addWidget(create_help_button(self, "translation_prompt.dialog"))
         layout.addLayout(title_row)
 
         subtitle = QLabel("Review AI provider and prompt preset before translating.")
@@ -471,7 +468,6 @@ class DialogueContextReviewDialog(QDialog):
         self._apply_styles()
 
     def _init_ui(self, initial_context: str):
-        bind_help(self, "context_review.dialog")
         layout = QVBoxLayout(self)
         layout.setSpacing(12)
         layout.setContentsMargins(20, 20, 20, 20)
@@ -480,7 +476,6 @@ class DialogueContextReviewDialog(QDialog):
         title_label = QLabel(t("Confirm & Edit Character Profiles & Addressing Rules"))
         title_label.setObjectName("dialogTitle")
         title_row.addWidget(title_label, 1)
-        title_row.addWidget(create_help_button(self, "context_review.dialog"))
         layout.addLayout(title_row)
 
         desc_label = QLabel(

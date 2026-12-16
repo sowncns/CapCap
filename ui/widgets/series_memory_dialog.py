@@ -10,7 +10,6 @@ from i18n import qt_label, t
 from services.character_workspace import guidance, source_signature, with_speakers
 from services.series_memory import (SeriesMemoryStore, apply_memory, binding_for, current_mapping,
                                    language_key, normalize_aliases, publish_profiles, speaker_readiness, suggest_links)
-from ui.help import bind_help, create_help_button
 from widgets.series_consistency_panel import SeriesConsistencyPanel
 
 
@@ -85,7 +84,6 @@ class SeriesMemoryDialog(QDialog):
             "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }"
         )
         outer = QVBoxLayout(self)
-        bind_help(self, "series_memory.dialog")
         bar = QHBoxLayout()
         bar.addWidget(QLabel(t("Series")))
         self.selector = QComboBox()
@@ -97,8 +95,6 @@ class SeriesMemoryDialog(QDialog):
         remove = QPushButton(t("Delete series"))
         remove.clicked.connect(self.delete_series)
         bar.addWidget(remove)
-        self.help_btn = create_help_button(self, "series_memory.dialog")
-        bar.addWidget(self.help_btn)
         outer.addLayout(bar)
         self.tabs = QTabWidget()
         self.episode_tab = QWidget()
@@ -128,7 +124,6 @@ class SeriesMemoryDialog(QDialog):
         links.setObjectName("seriesPane")
         links_layout = QVBoxLayout(links)
         self.links = QTableWidget(0, 3)
-        bind_help(self.links, "series_memory.voice_matching")
         links_layout.addWidget(QLabel(t("Who is this character in the series?")))
         self.links.setHorizontalHeaderLabels([t("Character in this episode"), t("Character in the series"), t("Voice suggestion")])
         self.links.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -261,13 +256,11 @@ class SeriesMemoryDialog(QDialog):
         outer.addWidget(self.status)
         actions = QHBoxLayout()
         self.apply_button = QPushButton(t("Use for this episode"))
-        bind_help(self.apply_button, "series_memory.use_btn")
         self.apply_button.setObjectName("mainActionBtn")
         self.apply_button.setDefault(True)
         self.apply_button.clicked.connect(self.apply)
         actions.addWidget(self.apply_button)
         self.publish_button = QPushButton(t("Update series memory"))
-        bind_help(self.publish_button, "series_memory.update_btn")
         self.publish_button.clicked.connect(self.publish)
         actions.addWidget(self.publish_button)
         self.detach_button = QPushButton(t("Unlink series"))

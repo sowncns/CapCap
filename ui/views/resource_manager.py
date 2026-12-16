@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
 
 from runtime_paths import workspace_root as default_workspace_root
 from services import ResourceDownloadService
-from ui.help import bind_help, create_help_button
 
 try:
     from i18n import t
@@ -79,7 +78,6 @@ def open_resource_manager(workspace_root: str = None, parent=None,
     service = ResourceDownloadService(workspace_root)
 
     dialog = QDialog(parent)
-    bind_help(dialog, "resource_manager.dialog")
     if hasattr(parent, "light_window_icon") and parent.light_window_icon and not parent.light_window_icon.isNull():
         dialog.setWindowIcon(parent.light_window_icon)
     dialog.setWindowTitle(t("Manage Resources"))
@@ -120,7 +118,6 @@ def open_resource_manager(workspace_root: str = None, parent=None,
     title = QLabel(t("Manage Resources"), dialog)
     title.setObjectName("resourceTitle")
     title_row.addWidget(title, 1)
-    title_row.addWidget(create_help_button(dialog, "resource_manager.dialog"))
     layout.addLayout(title_row)
 
     hint = QLabel(

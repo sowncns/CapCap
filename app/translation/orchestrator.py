@@ -62,6 +62,7 @@ class TranslationOrchestrator:
         use_speaker_tags: bool = True,
         project_root: str = "",
         cache_root: str = "",
+        require_ai: bool = False,
     ) -> TranslationResult:
         if not segments:
             return TranslationResult(success=False, errors=["No segments to translate."], stage="input")
@@ -241,6 +242,8 @@ class TranslationOrchestrator:
                     except InterruptedError:
                         raise
                     except Exception as exc:
+                        if require_ai:
+                            return TranslationResult(success=False, errors=[translation_failure_reason(exc)], stage="ai_direct")
                         if isinstance(exc, AIBatchTranslationError):
                             msg = "AI batch translation failed. Falling back to Google Translate."
                         else:
@@ -267,6 +270,8 @@ class TranslationOrchestrator:
                                 is_canceled=is_canceled,
                             )
                 else:
+                    if require_ai:
+                        return TranslationResult(success=False, errors=["AI API key or model is not configured."], stage="ai_direct")
                     selected_provider = str(os.getenv("OPENAI_PROVIDER") or "google").strip().lower()
                     if selected_provider not in ("google", "bing"):
                         msg = "AI API key or model is not configured.\nAI Provider is unavailable. Falling back to Google Translate..."

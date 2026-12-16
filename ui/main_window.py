@@ -28,7 +28,8 @@ from PySide6.QtWidgets import (
                              QColorDialog, QTabWidget, QDialog, QSizePolicy, QInputDialog, QLayout)
 from PySide6.QtCore import Qt, QUrl, QTimer, QSettings, QEvent, Signal, QSignalBlocker, QPoint, QRect, QSize, QThread
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontInfo, QIcon, QImage, QKeySequence, QPixmap, QShortcut, QTextCursor
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import QMediaPlayer
+from ui.audio_output_device import SystemAudioOutput
 
 APP_PATH = os.path.join(os.path.dirname(__file__), '..', 'app')
 if APP_PATH not in sys.path:
@@ -49,7 +50,6 @@ from controllers import PipelineController, PreviewController, SubtitleControlle
 from helpers import (
     build_guidance_state,
     build_preview_context_text,
-    build_workflow_hint,
     diagnose_srt_timeline,
     extract_subtitle_text_entries,
     format_segments_to_srt,
@@ -642,22 +642,22 @@ class VideoTranslatorGUI(QMainWindow):
         content_layout = getattr(self, "content_layout", None)
         header_layout = getattr(self, "header_layout", None)
         if root_layout is not None:
-            margin = 8 if compact_height else 15
+            margin = 5 if compact_height else 8
             root_layout.setContentsMargins(margin, margin, margin, margin)
-            root_layout.setSpacing(8 if compact_height else 15)
+            root_layout.setSpacing(margin)
         if content_layout is not None:
-            content_layout.setSpacing(8 if compact_width else 15)
+            content_layout.setSpacing(margin)
         if header_layout is not None:
-            header_layout.setContentsMargins(10 if compact_width else 18, 8 if compact_height else 14,
-                                             10 if compact_width else 18, 8 if compact_height else 14)
+            header_layout.setContentsMargins(8 if compact_width else 12, 5 if compact_height else 7,
+                                             8 if compact_width else 12, 5 if compact_height else 7)
             header_layout.setSpacing(6 if compact_width else 12)
 
         # Narrower side panels leave a meaningful preview width on 1366/1280
         # laptops while the cards themselves remain scrollable.
         left_panel = getattr(self, "left_panel_scroll_area", None)
         if left_panel is not None:
-            left_panel.setFixedWidth(320 if compact_width else 420)
-        inspector_width = 320 if compact_width else 400
+            left_panel.setFixedWidth(320 if compact_width else 360)
+        inspector_width = 320 if compact_width else 360
         inspector_max = (
             16777215 if getattr(self, "_workspace_layout_mode", "landscape") == "portrait"
             else 440 if compact_width else 560
@@ -707,7 +707,7 @@ class VideoTranslatorGUI(QMainWindow):
         for button in (getattr(self, "run_all_btn", None), getattr(self, "export_btn", None),
                        getattr(self, "more_actions_btn", None)):
             if button is not None:
-                button.setMinimumHeight(34 if compact_height else 42)
+                button.setMinimumHeight(32 if compact_height else 36)
         preview_button = getattr(self, "preview_5s_btn", None)
         if preview_button is not None:
             preview_button.setVisible(not compact_width)
@@ -838,28 +838,18 @@ class VideoTranslatorGUI(QMainWindow):
             return
         self._preview_audio_signals_bound = True
         self.audio_preview_player = QMediaPlayer(self)
-        self.audio_preview_output = QAudioOutput(self)
+        self.audio_preview_output = SystemAudioOutput(self)
         self.audio_preview_output.setVolume(1.0)
         self.audio_preview_output.setMuted(False)
-        try:
-            from PySide6.QtMultimedia import QMediaDevices
-            self.audio_preview_output.setDevice(QMediaDevices.defaultAudioOutput())
-        except Exception:
-            pass
         self.audio_preview_player.setAudioOutput(self.audio_preview_output)
         self.audio_preview_player.errorOccurred.connect(
             lambda err, msg: self.log(f"[Audio Preview] player error: {msg} ({err})")
         )
 
         self.voice_preview_library_player = QMediaPlayer(self)
-        self.voice_preview_library_output = QAudioOutput(self)
+        self.voice_preview_library_output = SystemAudioOutput(self)
         self.voice_preview_library_output.setVolume(1.0)
         self.voice_preview_library_output.setMuted(False)
-        try:
-            from PySide6.QtMultimedia import QMediaDevices
-            self.voice_preview_library_output.setDevice(QMediaDevices.defaultAudioOutput())
-        except Exception:
-            pass
         self.voice_preview_library_player.setAudioOutput(self.voice_preview_library_output)
         self.voice_preview_library_player.playbackStateChanged.connect(
             lambda state: self._stop_voice_library_preview() if state != QMediaPlayer.PlaybackState.PlayingState else None
@@ -6319,7 +6309,6 @@ class VideoTranslatorGUI(QMainWindow):
         mode = "both"
         if getattr(self, "_filter_thumbnail_visible", False):
             self.hide_filter_thumbnail_preview()
-        self.workflow_hint_label.setText(build_workflow_hint(mode, self.is_ai_polish_enabled()))
 
         show_voice = mode in ("voice", "both")
         if hasattr(self, "voice_section_card"):
@@ -13507,8 +13496,7 @@ class VideoTranslatorGUI(QMainWindow):
                 self.setup_audio_preview_player()
             if hasattr(self, "audio_preview_output") and self.audio_preview_output is not None:
                 try:
-                    from PySide6.QtMultimedia import QMediaDevices
-                    self.audio_preview_output.setDevice(QMediaDevices.defaultAudioOutput())
+                    self.audio_preview_output.sync_device()
                     self.audio_preview_output.setVolume(1.0)
                     self.audio_preview_output.setMuted(False)
                 except Exception:
@@ -16770,12 +16758,12 @@ class VideoTranslatorGUI(QMainWindow):
         dlg.setValue(0)
         dlg.setLabelText(t("Exporting final video...\n\nWaiting to start..."))
         dlg.setStyleSheet(
-            "QProgressDialog { background-color: #101826; color: #e6eef9; }"
+            "QProgressDialog { background-color: #20242a; color: #d7dce3; }"
             "QLabel { color: #e6eef9; background: transparent; }"
-            "QPushButton { background-color: #24364f; color: #ffffff; border: 1px solid #335171; border-radius: 10px; padding: 8px 14px; font-weight: 700; }"
+            "QPushButton { background-color: #252a31; color: #ffffff; border: 1px solid #414954; border-radius: 4px; padding: 8px 14px; font-weight: 700; }"
             "QPushButton:hover { background-color: #2d4665; border-color: #4575a8; }"
             "QProgressBar { border: 1px solid #2a3a50; border-radius: 10px; text-align: center; background-color: #111927; color: white; min-height: 16px; }"
-            "QProgressBar::chunk { background-color: #4ed0b3; border-radius: 10px; }"
+            "QProgressBar::chunk { background-color: #4c8dff; border-radius: 3px; }"
         )
         try:
             dlg.setCancelButtonText(t("Run in background"))

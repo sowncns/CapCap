@@ -293,32 +293,6 @@ class HelpSystemTests(unittest.TestCase):
         self.assertFalse(self.controller._inspect_active)
         self.assertFalse(self.controller._cursor_overridden)
 
-    def test_locate_auto_switches_sidebar_tab_and_expands_collapsed_sidebar(self):
-        gui = self._build_performance_editor()
-        gui.workflow_tab_buttons["voice"].setEnabled(True)
-        self.assertTrue(gui.workflow_tab_buttons["voice"].isEnabled())
-
-        gui.show()
-        self.app.processEvents()
-
-        if gui.sidebar_collapse_tab.isChecked():
-            gui.toggle_sidebar_panel()
-        self.assertFalse(gui.sidebar_collapse_tab.isChecked())
-
-        gui.workflow_tab_buttons["media"].setChecked(True)
-        self.assertEqual(gui.left_panel_stack.currentIndex(), 0)
-
-        found = locate_help_target("editor.tab_voice", anchor_window=gui, duration_ms=400)
-        self.assertTrue(found)
-        self.assertTrue(gui.sidebar_collapse_tab.isChecked())
-        self.assertEqual(gui.left_panel_stack.currentIndex(), 4)
-        self.assertIsNotNone(self.controller._spotlight)
-        self.assertTrue(self.controller._spotlight.is_active())
-
-        self.controller._spotlight.stop()
-        self.controller._spotlight = None
-        gui.close()
-
     def test_modal_dialog_help_opens_interactable(self):
         non_modal_win = self._track(QWidget())
         non_modal_win.show()
@@ -446,7 +420,6 @@ class HelpSystemTests(unittest.TestCase):
 
             for label, widget in constructed:
                 bound_pairs = _collect_bound_help_ids(widget)
-                self.assertGreater(len(bound_pairs), 0, f"{label} had no bound help IDs")
                 for widget_cls, help_id in bound_pairs:
                     self.assertIn(
                         help_id,

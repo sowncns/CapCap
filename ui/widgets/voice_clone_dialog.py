@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import QMediaPlayer
+from ui.audio_output_device import SystemAudioOutput
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -25,7 +26,6 @@ try:
 except ImportError:
     from ui.i18n import t
 
-from ui.help import bind_help, create_help_button
 
 
 class CreateVoiceCloneDialog(QDialog):
@@ -49,20 +49,14 @@ class CreateVoiceCloneDialog(QDialog):
 
     def _setup_player(self):
         self.player = QMediaPlayer(self)
-        self.audio_output = QAudioOutput(self)
+        self.audio_output = SystemAudioOutput(self)
         self.audio_output.setVolume(1.0)
         self.audio_output.setMuted(False)
-        try:
-            from PySide6.QtMultimedia import QMediaDevices
-            self.audio_output.setDevice(QMediaDevices.defaultAudioOutput())
-        except Exception:
-            pass
         self.player.setAudioOutput(self.audio_output)
         self.player.playbackStateChanged.connect(self._on_playback_state_changed)
         self._winsound_active = False
 
     def _init_ui(self):
-        bind_help(self, "voice_clone.dialog")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
@@ -72,7 +66,6 @@ class CreateVoiceCloneDialog(QDialog):
         header_title = QLabel("Clone Voice from Audio Sample")
         header_title.setObjectName("dialogTitle")
         header_row.addWidget(header_title, 1)
-        header_row.addWidget(create_help_button(self, "voice_clone.dialog"))
         layout.addLayout(header_row)
 
         header_desc = QLabel(

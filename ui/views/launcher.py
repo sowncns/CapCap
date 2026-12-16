@@ -36,7 +36,6 @@ try:
 except ImportError:
     from ui.i18n import get_language, language_items, localize_widget_tree, set_language, t
 
-from ui.help import bind_help, create_help_button, open_help
 
 
 
@@ -137,9 +136,9 @@ def _get_video_duration(video_path: str) -> float:
 MSG_STYLE = """
     QMessageBox { background-color: #0f1724; }
     QLabel { color: #ffffff; }
-    QPushButton { background-color: #22344d; color: #f8fbff; border: 1px solid #34506f;
+    QPushButton { background-color: #22344d; color: #f8fbff; border: 1px solid #30343b;
         border-radius: 8px; padding: 6px 16px; font-weight: 600; }
-    QPushButton:hover { background-color: #29405d; }
+    QPushButton:hover { background-color: #343940; }
 """
 
 
@@ -158,7 +157,7 @@ class ProjectCard(QFrame):
         self.setMinimumSize(180, 184)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
-        self.setStyleSheet("ProjectCard:hover { border: 2px solid #4ecdc4; }")
+        self.setStyleSheet("ProjectCard:hover { border: 2px solid #00d6b4; }")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -167,7 +166,7 @@ class ProjectCard(QFrame):
         self.thumb_label = QLabel()
         self.thumb_label.setMinimumSize(160, 120)
         self.thumb_label.setAlignment(Qt.AlignCenter)
-        self.thumb_label.setStyleSheet("background-color: #0d1220; border-radius: 6px;")
+        self.thumb_label.setStyleSheet("background-color: #101114; border-radius: 6px;")
         self.thumb_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         layout.addWidget(self.thumb_label)
@@ -175,7 +174,7 @@ class ProjectCard(QFrame):
         self.name_label = QLabel(os.path.basename(video_path))
         self.name_label.setWordWrap(True)
         self.name_label.setMaximumHeight(36)
-        self.name_label.setStyleSheet("color: #e0e0e0; font-size: 11px; font-weight: 600;")
+        self.name_label.setStyleSheet("color: #e0e0e0; font-size: 13px; font-weight: 600;")
         layout.addWidget(self.name_label)
 
         stage_text, stage_color = _project_pipeline_status(video_path)
@@ -535,12 +534,12 @@ class LauncherWindow(QDialog):
         self.setMinimumSize(1040, 680)
         self.setStyleSheet("""
             QDialog {
-                background-color: #0a101e;
-                color: #cfe6ff;
+                background-color: #171a1f;
+                color: #d7dce3;
             }
             #statusCard {
-                background-color: #0f1928;
-                border: 1px solid #1e3045;
+                background-color: #20242a;
+                border: 1px solid #3b424c;
                 border-radius: 8px;
             }
         """)
@@ -554,8 +553,6 @@ class LauncherWindow(QDialog):
         self._supporter_controller = application_supporter_controller()
         self._build_ui()
         self._build_processing_modes()
-        self._supporter_controller.changed.connect(self._update_supporter_badge)
-        self._update_supporter_badge(self._supporter_controller.status)
         # Leave room for mode selection and the queue toolbar/table. Clamp the
         # default to the usable desktop so smaller laptop screens still fit.
         screen=self.screen()
@@ -586,7 +583,7 @@ class LauncherWindow(QDialog):
 
         header_text = QVBoxLayout()
         header_text.addLayout(title_box)
-        header_text.addWidget(subtitle)
+        subtitle.hide()
 
         has_gpu, gpu_name, cuda_ready = self._detect_gpu_with_cuda()
         gpu_usable = has_gpu and cuda_ready
@@ -614,7 +611,7 @@ class LauncherWindow(QDialog):
 
         language_row = QHBoxLayout()
         self._language_label = QLabel("Language")
-        self._language_label.setStyleSheet("color: #8ad7ff; font-size: 12px; font-weight: 700;")
+        self._language_label.setStyleSheet("color: #70e6d3; font-size: 12px; font-weight: 700;")
         self.language_combo = QComboBox()
         self.language_combo.setObjectName("languageSelector")
         self.language_combo.setMinimumWidth(125)
@@ -647,10 +644,10 @@ class LauncherWindow(QDialog):
                 background-color: transparent;
             }
             QPushButton:checked {
-                background-color: #1a3a5c; color: #8ad7ff; border-color: #4ecdc4;
+                background-color: #24272e; color: #70e6d3; border-color: #00d6b4;
             }
             QPushButton:disabled {
-                color: #445566; border-color: #1e3045;
+                color: #445566; border-color: #30343b;
             }
         """
         self.cpu_btn.setStyleSheet(btn_style + "QPushButton { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }")
@@ -695,8 +692,8 @@ class LauncherWindow(QDialog):
         self.new_btn.setMinimumWidth(150)
         self.new_btn.setStyleSheet("""
             QPushButton {
-                background-color: #4ecdc4;
-                color: #0a101e;
+                background-color: #00d6b4;
+                color: #101114;
                 font-weight: 700;
                 font-size: 14px;
                 border-radius: 8px;
@@ -713,12 +710,12 @@ class LauncherWindow(QDialog):
         self.import_project_btn.setMinimumHeight(44)
         self.import_project_btn.setMinimumWidth(150)
         self.import_project_btn.setStyleSheet("""
-            QPushButton { background-color: #22344d; color: #8ad7ff; font-weight: 600;
-                font-size: 13px; border-radius: 8px; border: 1px solid #34506f; }
-            QPushButton:hover { background-color: #29405d; }
+            QPushButton { background-color: #22344d; color: #70e6d3; font-weight: 600;
+                font-size: 13px; border-radius: 8px; border: 1px solid #30343b; }
+            QPushButton:hover { background-color: #343940; }
         """)
         self.import_project_menu = QMenu(self.import_project_btn)
-        self.import_project_menu.setStyleSheet("QMenu { background: #101b2c; color: #cfe6ff; border: 1px solid #34506f; } QMenu::item { padding: 9px 16px; } QMenu::item:selected { background: #29405d; }")
+        self.import_project_menu.setStyleSheet("QMenu { background: #101114; color: #f5f5f5; border: 1px solid #30343b; } QMenu::item { padding: 9px 16px; } QMenu::item:selected { background: #343940; }")
         self.import_capcap_action = self.import_project_menu.addAction(t("Import CapCap package…"))
         self.import_capcut_action = self.import_project_menu.addAction(t("Import exported CapCut package…"))
         self.import_capcap_action.triggered.connect(self._on_import_capcap_package)
@@ -727,11 +724,7 @@ class LauncherWindow(QDialog):
         action_row_one.addWidget(self.import_project_btn)
         from ui.views.notification_center import NotificationBell
         self.notification_bell=NotificationBell(self._supporter_controller,self)
-        bind_help(self.notification_bell, "launcher.notifications")
         action_row_one.addWidget(self.notification_bell)
-        self.help_btn = create_help_button(self, "launcher.window", compact=False)
-        self.help_btn.setFixedSize(44, 44)
-        action_row_one.addWidget(self.help_btn)
 
         self.split_btn = QPushButton(t("Media Tools"))
         self.split_btn.setToolTip(t("Split video, merge videos, separate or mux audio & video"))
@@ -740,14 +733,14 @@ class LauncherWindow(QDialog):
         self.split_btn.setStyleSheet("""
             QPushButton {
                 background-color: #22344d;
-                color: #8ad7ff;
+                color: #70e6d3;
                 font-weight: 600;
                 font-size: 13px;
                 border-radius: 8px;
-                border: 1px solid #34506f;
+                border: 1px solid #30343b;
             }
             QPushButton:hover {
-                background-color: #29405d;
+                background-color: #343940;
             }
         """)
         self.split_btn.clicked.connect(self._on_split_video)
@@ -759,14 +752,14 @@ class LauncherWindow(QDialog):
         self.resource_btn.setStyleSheet("""
             QPushButton {
                 background-color: #22344d;
-                color: #8ad7ff;
+                color: #70e6d3;
                 font-weight: 600;
                 font-size: 13px;
                 border-radius: 8px;
-                border: 1px solid #34506f;
+                border: 1px solid #30343b;
             }
             QPushButton:hover {
-                background-color: #29405d;
+                background-color: #343940;
             }
         """)
         self.resource_btn.clicked.connect(self._on_manage_resources)
@@ -796,34 +789,18 @@ class LauncherWindow(QDialog):
         self.open_project_btn.setStyleSheet("""
             QPushButton {
                 background-color: #22344d;
-                color: #8ad7ff;
+                color: #70e6d3;
                 font-weight: 600;
                 font-size: 13px;
                 border-radius: 8px;
-                border: 1px solid #34506f;
+                border: 1px solid #30343b;
             }
-            QPushButton:hover { background-color: #29405d; }
+            QPushButton:hover { background-color: #343940; }
         """)
         self.open_project_btn.setToolTip("Open the CapCap projects folder")
         self.open_project_btn.clicked.connect(self._on_open_project_folder)
         action_row_two.insertWidget(0, self.open_project_btn)
 
-        self.about_btn = QPushButton("About / Help")
-        self.about_btn.setMinimumHeight(44)
-        self.about_btn.setMinimumWidth(145)
-        self.about_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #22344d;
-                color: #8ad7ff;
-                font-weight: 600;
-                font-size: 13px;
-                border-radius: 8px;
-                border: 1px solid #34506f;
-            }
-            QPushButton:hover { background-color: #29405d; }
-        """)
-        self.about_btn.clicked.connect(self._on_about)
-        action_row_two.addWidget(self.about_btn)
         action_row_two.addStretch()
 
         action_rows.addLayout(action_row_one)
@@ -833,8 +810,22 @@ class LauncherWindow(QDialog):
         root.addLayout(header)
 
         self.section_label = QLabel("Recent Projects")
-        self.section_label.setStyleSheet("font-size: 14px; font-weight: 700; color: #8ad7ff;")
-        root.addWidget(self.section_label)
+        self.section_label.setStyleSheet("font-size: 14px; font-weight: 700; color: #70e6d3;")
+        from PySide6.QtWidgets import QLineEdit
+        recent_row = QHBoxLayout()
+        recent_row.addWidget(self.section_label)
+        recent_row.addStretch()
+        self.project_search = QLineEdit()
+        self.project_search.setClearButtonEnabled(True)
+        self.project_search.setMaximumWidth(300)
+        self.project_search.setMinimumWidth(210)
+        self.project_search.setStyleSheet("""
+            QLineEdit { background:#24272e; color:#f5f5f5; padding:7px 10px;
+                        border:1px solid #393e47; border-radius:6px; }
+            QLineEdit:focus { border-color:#00d6b4; }
+        """)
+        recent_row.addWidget(self.project_search)
+        root.addLayout(recent_row)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -852,18 +843,13 @@ class LauncherWindow(QDialog):
 
         self.empty_label = QLabel("No recent projects. Click \"+ New Project\" to start.")
         self.empty_label.setAlignment(Qt.AlignCenter)
-        self.empty_label.setStyleSheet("color: #556677; font-size: 13px;")
+        self.empty_label.setStyleSheet("color: #a4acb9; font-size: 13px;")
         self.empty_label.hide()
         root.addWidget(self.empty_label)
+        self.project_search.textChanged.connect(self._filter_projects)
 
         footer_row = QHBoxLayout()
         footer_row.setContentsMargins(0, 0, 0, 0)
-        self.supporter_btn = QPushButton("Supporter")
-        self.supporter_btn.setMinimumHeight(32)
-        self.supporter_btn.setStyleSheet("QPushButton {color:#6ee7d6; background:#142638; border:1px solid #34506f; border-radius:6px; padding:5px 14px;}")
-        self.supporter_btn.clicked.connect(self._on_supporter)
-        bind_help(self.supporter_btn, "launcher.supporter")
-        footer_row.addWidget(self.supporter_btn)
         footer_row.addStretch()
         self._footer_version_label = QLabel("Version 9.4.2")
         self._footer_version_label.setStyleSheet("color: #4a6382; font-size: 11px; font-weight: 600;")
@@ -892,7 +878,7 @@ class LauncherWindow(QDialog):
         panel_layout.addWidget(self.loading_title)
 
         self.loading_file_label = QLabel("")
-        self.loading_file_label.setStyleSheet("font-size: 14px; color: #8ad7ff; font-weight: 600;")
+        self.loading_file_label.setStyleSheet("font-size: 14px; color: #70e6d3; font-weight: 600;")
         self.loading_file_label.setWordWrap(True)
         panel_layout.addWidget(self.loading_file_label)
 
@@ -904,11 +890,11 @@ class LauncherWindow(QDialog):
         self.loading_bar.setStyleSheet("""
             QProgressBar {
                 background-color: #060a12;
-                border: 1px solid #162638;
+                border: 1px solid #24272e;
                 border-radius: 5px;
             }
             QProgressBar::chunk {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4ecdc4, stop:1 #6ee7d6);
+                background: #00d6b4;
                 border-radius: 4px;
             }
         """)
@@ -926,15 +912,6 @@ class LauncherWindow(QDialog):
         loading_center_layout.addStretch(1)
         self.loading_container.hide()
         root.addWidget(self.loading_container, 1)
-        bind_help(self, "launcher.window")
-        bind_help(self.cpu_btn, "launcher.device_mode")
-        bind_help(self.gpu_btn, "launcher.device_mode")
-        bind_help(self.new_btn, "launcher.new_project")
-        bind_help(self.import_project_btn, "launcher.import_project")
-        bind_help(self.split_btn, "launcher.media_tools")
-        bind_help(self.resource_btn, "launcher.resources")
-        bind_help(self.clean_video_btn, "launcher.clean_data")
-        bind_help(self.open_project_btn, "launcher.open_folder")
         self._retranslate_ui()
 
     def _on_language_changed(self, index: int):
@@ -949,12 +926,11 @@ class LauncherWindow(QDialog):
         from views.processing_queue import QueuePanel
         settings = QSettings("CapCap","VideoTranslatorGUI")
         self.ui_mode_combo = QComboBox()
-        self.ui_mode_combo.setStyleSheet("QComboBox { background:#14243a; color:#cfe6ff; border:1px solid #34506f; border-radius:8px; padding:9px 14px; min-height:22px; } QComboBox QAbstractItemView { background:#14243a; color:#cfe6ff; selection-background-color:#284969; }")
+        self.ui_mode_combo.setStyleSheet("QComboBox { background:#14243a; color:#f5f5f5; border:1px solid #30343b; border-radius:8px; padding:9px 14px; min-height:22px; } QComboBox QAbstractItemView { background:#14243a; color:#f5f5f5; selection-background-color:#284969; }")
         self.ui_mode_combo.addItem(t("Quality — full editor"),"quality")
         self.ui_mode_combo.addItem(t("Performance — video queue"),"performance")
         selected = settings.value("ui_work_mode","quality")
         self.ui_mode_combo.setCurrentIndex(max(0,self.ui_mode_combo.findData(selected)))
-        bind_help(self.ui_mode_combo, "launcher.work_mode")
         self.layout().insertWidget(1,self.ui_mode_combo)
         self._queue_panel = QueuePanel(workspace_root(),self)
         self.layout().insertWidget(4,self._queue_panel,1)
@@ -965,6 +941,7 @@ class LauncherWindow(QDialog):
             performance = mode=="performance"
             self._queue_panel.setVisible(performance)
             self.section_label.setVisible(not performance)
+            self.project_search.setVisible(not performance)
             self.scroll.setVisible(not performance)
             self.empty_label.setVisible(not performance and not _load_recent_projects())
             self.new_btn.setText(t("Add videos") if performance else t("+ New Project"))
@@ -1006,13 +983,10 @@ class LauncherWindow(QDialog):
         self.clean_video_btn.setToolTip(t("Remove generated project data and video preview caches"))
         self.open_project_btn.setText(t("Open Project Folder"))
         self.open_project_btn.setToolTip(t("Open the CapCap projects folder"))
-        self.about_btn.setText(t("About / Help"))
-        if hasattr(self, "help_btn"):
-            self.help_btn.setToolTip(t("Guide (F1) · Shift+F1 to inspect controls"))
         if hasattr(self, "_supporter_controller"):
-            self._update_supporter_badge(self._supporter_controller.status)
             self.notification_bell.render(self._supporter_controller.status)
         self.section_label.setText(t("Recent Projects"))
+        self.project_search.setPlaceholderText(t("Search projects"))
         self.empty_label.setText(t('No recent projects. Click "+ New Project" to start.'))
         self.loading_title.setText(t("Opening Project..."))
         self.loading_status_label.setText(t("Preparing workspace..."))
@@ -1028,6 +1002,7 @@ class LauncherWindow(QDialog):
             self.scroll.hide()
         if hasattr(self, "section_label"):
             self.section_label.hide()
+            self.project_search.hide()
         if hasattr(self, "empty_label"):
             self.empty_label.hide()
         for btn in (
@@ -1037,8 +1012,6 @@ class LauncherWindow(QDialog):
             getattr(self, "resource_btn", None),
             getattr(self, "clean_video_btn", None),
             getattr(self, "open_project_btn", None),
-            getattr(self, "about_btn", None),
-            getattr(self, "help_btn", None),
             getattr(self, "cpu_btn", None),
             getattr(self, "gpu_btn", None),
             getattr(self, "language_combo", None),
@@ -1301,6 +1274,7 @@ class LauncherWindow(QDialog):
             _save_recent_projects(None, existing)
 
         if not existing:
+            self.empty_label.setText(t('No recent projects. Click "+ New Project" to start.'))
             self.empty_label.show()
             return
         self.empty_label.hide()
@@ -1317,6 +1291,24 @@ class LauncherWindow(QDialog):
             row, col = divmod(i, max(1, columns))
             self.grid.addWidget(card, row, col)
             self.grid.setColumnStretch(col, 1)
+
+        self._filter_projects()
+
+    def _filter_projects(self, *_):
+        if not self.grid.count():
+            return
+        query = self.project_search.text().strip().casefold()
+        columns = min(3, max(1, (self.grid_widget.width() - 24) // 242))
+        cards = [self.grid.takeAt(0).widget() for _ in range(self.grid.count())]
+        matches = 0
+        for index, card in enumerate(cards):
+            visible = query in os.path.basename(card.video_path).casefold()
+            card.setVisible(visible)
+            position = matches if visible else len(cards) + index
+            self.grid.addWidget(card, *divmod(position, columns))
+            matches += int(visible)
+        self.empty_label.setText(t("No matching projects"))
+        self.empty_label.setVisible(matches == 0)
 
     def _clear_project_cards(self):
         while self.grid.count():
@@ -1524,118 +1516,6 @@ class LauncherWindow(QDialog):
             message.setStyleSheet(MSG_STYLE)
             message.exec()
 
-    def _on_supporter(self):
-        from ui.views.supporter_dialog import SupporterDialog
-        dialog = SupporterDialog(self._supporter_controller, self)
-        dialog.exec()
-        dialog.deleteLater()
-
-    def _update_supporter_badge(self, status):
-        vi = get_language() == "vi"
-        if status.get("active") and status.get("verified"):
-            label = "Supporter · Đang hiệu lực" if vi else "Supporter · Active"
-        elif status.get("configured"):
-            label = "Supporter · Kiểm tra key" if vi else "Supporter · Check key"
-        else:
-            label = "Supporter"
-        self.supporter_btn.setText(label)
-
-    def _on_about(self):
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QDesktopServices, QPixmap
-        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QTextBrowser, QVBoxLayout, QHBoxLayout
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle(t("About CapCap"))
-        dialog.setMinimumSize(650, 650)
-        dialog.setStyleSheet("QDialog { background: #0a101e; color: #d7e3f4; }")
-        layout = QVBoxLayout(dialog)
-        title = QLabel(t("CapCap V9 — Tool Information"), dialog)
-        title.setStyleSheet("font-size: 18px; font-weight: 800; color: #ffffff;")
-        layout.addWidget(title)
-
-        browser = QTextBrowser(dialog)
-        browser.setOpenExternalLinks(True)
-        browser.setStyleSheet(
-            "QTextBrowser { background: #0f1928; color: #d7e3f4; border: 1px solid #1e3045; "
-            "border-radius: 8px; padding: 10px; }"
-        )
-        browser.setHtml(f"""
-        <h3 style='color:#8ad7ff;'>{t("Description")}</h3>
-        <p>{t("CapCap is a Windows application that supports both CPU and GPU processing.")}</p>
-        <p>{t("GPU mode provides the best overall experience and performance. GPU acceleration currently supports NVIDIA GPUs.")}</p>
-        <p>{t("If CUDA is not detected correctly, first update your NVIDIA GPU driver. If needed, install CUDA 12.8 from:")}<br>
-        <a href='https://developer.nvidia.com/cuda-12-8-0-download-archive'>CUDA 12.8 Download Archive</a></p>
-
-        <h3 style='color:#8ad7ff;'>{t("Tutorial / Resource Setup")}</h3>
-        <p>{t("Download the resource, then place it in the matching CapCap folder:")}</p>
-        <table cellspacing='6'>
-        <tr><td><b>{t("Whisper models")}</b></td><td><code>CapCap\\models\\faster_whisper</code></td></tr>
-        <tr><td><b>{t("CUDA / cuDNN runtime")}</b></td><td><code>CapCap\\bin\\cuda12_fw</code></td></tr>
-        <tr><td><b>{t("SenseVoice")}</b></td><td>{t("Bundled by default in")} <code>CapCap\\models\\sensevoice</code></td></tr>
-        <tr><td><b>{t("RapidOCR models")}</b></td><td>{t("Bundled by default; optional files use")} <code>CapCap\\rapidocr\\models</code></td></tr>
-        <tr><td><b>{t("Piper voices")}</b></td><td><code>CapCap\\models\\piper</code> ({t("Vietnamese")}: shared <code>config.json</code>) {t("or")} <code>CapCap\\models\\piper-en</code> ({t("English")})</td></tr>
-        <tr><td><b>{t("Speaker Detection")}</b></td><td><code>CapCap\\models\\nemotron_diarization</code></td></tr>
-        </table>
-        <p>{t("Resource Manager provides download links for supported optional resources. Extract downloaded archives into the folder shown above.")}</p>
-
-        <h3 style='color:#8ad7ff;'>{t("How to Setup")}</h3>
-        <p>{t("CapCap has two processing modes:")} <b>{t("CPU Mode")}</b> {t("and")} <b>{t("GPU Mode")}</b>.</p>
-        <p><b>{t("CPU Mode")}:</b> {t("Ready to use immediately without additional downloads. Optional resources add more models, voices, or features.")}</p>
-        <p><b>{t("GPU Mode")}:</b> {t("Requires the GPU Acceleration Pack. Download and extract it into")} <code>CapCap\\bin</code>. {t("Whisper Medium is optional but recommended for better GPU transcription quality.")}</p>
-        <p>{t("Other resources are optional enhancements. CapCap works without them unless you select a feature that needs one.")}</p>
-
-        <h3 style='color:#8ad7ff;'>{t("How to Use")}</h3>
-        <p><b>{t("Left side:")}</b> {t("Workflow progress, configuration, and options.")}</p>
-        <p><b>{t("Right side — Top:")}</b> {t("Video Preview and action buttons on the left; the selected Timeline layer's Inspector on the right.")}</p>
-        <p><b>{t("Right side — Bottom:")}</b> {t("Timeline Editor and timeline editing actions.")}</p>
-        <ol>
-        <li>{t("Use the setup guidance above and download any resources you need.")}</li>
-        <li>{t("Open Settings and select the Subtitle Source and AI Translation provider.")}</li>
-        <li>{t("In Language, select the input and output languages.")}</li>
-        <li>{t("Click Generate: choose Full Pipeline to run automatically, or Step-by-Step for individual phase control.")}</li>
-        </ol>
-
-        <h3 style='color:#8ad7ff;'>{t("Developer Information")}</h3>
-        <p>GitHub: <a href='https://github.com/notepower2k1/CapCap'>github.com/notepower2k1/CapCap</a></p>
-        """)
-        layout.addWidget(browser, 1)
-
-        donation_row = QHBoxLayout()
-        donation_row.setSpacing(18)
-        donation_label = QLabel(t("Donate Vietnam\nScan to support development"), dialog)
-        donation_label.setStyleSheet("color:#d7e3f4; font-weight:600;")
-        qr_label = QLabel(dialog)
-        qr_label.setAlignment(Qt.AlignCenter)
-        qr_path = asset_path("qr.png")
-        qr_pixmap = QPixmap(qr_path)
-        if not qr_pixmap.isNull():
-            qr_label.setPixmap(qr_pixmap.scaled(150, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        else:
-            qr_label.setText(t("QR unavailable"))
-        donation_row.addWidget(donation_label)
-        donation_row.addWidget(qr_label)
-        donation_row.addStretch()
-        layout.addLayout(donation_row)
-        guide_btn = QPushButton(t("Interactive Guide"), dialog)
-        guide_btn.setStyleSheet(
-            "QPushButton { background-color: #1c314a; color: #8ad7ff; font-weight: 600; "
-            "border: 1px solid #34506f; border-radius: 6px; padding: 6px 14px; } "
-            "QPushButton:hover { background-color: #274466; border-color: #4ecdc4; color: #ffffff; }"
-        )
-        def _open_interactive_guide():
-            dialog.accept()
-            open_help("quickstart", context_widget=self)
-        guide_btn.clicked.connect(_open_interactive_guide)
-        buttons = QDialogButtonBox(QDialogButtonBox.Close, parent=dialog)
-        buttons.rejected.connect(dialog.reject)
-        about_footer_row = QHBoxLayout()
-        about_footer_row.addWidget(guide_btn)
-        about_footer_row.addStretch()
-        about_footer_row.addWidget(buttons)
-        layout.addLayout(about_footer_row)
-        dialog.exec()
-
     def _on_split_video(self):
         from ui.views.media_tools_dialog import MediaToolsDialog
         dialog = MediaToolsDialog(parent=self)
@@ -1741,7 +1621,7 @@ class LauncherWindow(QDialog):
         if has_gpu:
             if cuda_ready:
                 self._gpu_label.setText(t("GPU: {gpu_name}  ✓ CUDA ready", gpu_name=gpu_name))
-                self._gpu_label.setStyleSheet("font-size: 11px; color: #4ecdc4;")
+                self._gpu_label.setStyleSheet("font-size: 11px; color: #00d6b4;")
             else:
                 self._gpu_label.setText(t("GPU: {gpu_name}  ✗ Need GPU Acceleration Pack", gpu_name=gpu_name))
                 self._gpu_label.setStyleSheet("font-size: 11px; color: #ffa500;")

@@ -3,7 +3,8 @@ from copy import deepcopy
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QUrl
 from PySide6.QtGui import QColor
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import QMediaPlayer
+from ui.audio_output_device import SystemAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFormLayout, QHBoxLayout, QInputDialog,
@@ -14,7 +15,6 @@ from PySide6.QtWidgets import (
 
 from i18n import t, qt_label
 from services.character_workspace import speaker_of, with_speakers, source_signature
-from ui.help import bind_help, create_help_button
 from utils.capcut_notice import watch_capcut_selection
 
 
@@ -114,11 +114,9 @@ class CharacterEditor(QDialog):
             "QScrollArea { border: 0; background: #101826; }"
         )
         outer = QVBoxLayout(self)
-        bind_help(self, "character_editor.dialog")
         top_row = QHBoxLayout()
         self.status = QLabel()
         top_row.addWidget(self.status, 1)
-        top_row.addWidget(create_help_button(self, "character_editor.dialog"))
         outer.addLayout(top_row)
         splitter = QSplitter()
         outer.addWidget(splitter, 1)
@@ -142,7 +140,7 @@ class CharacterEditor(QDialog):
         self.video.setMaximumHeight(260)
         middle_layout.addWidget(self.video)
         self.player = QMediaPlayer(self)
-        self.audio = QAudioOutput(self)
+        self.audio = SystemAudioOutput(self)
         self.player.setAudioOutput(self.audio)
         self.player.setVideoOutput(self.video)
         self.player.positionChanged.connect(self.check_preview_end)

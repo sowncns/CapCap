@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
 )
 from widgets.spin_boxes import ReliableDoubleSpinBox, ReliableSpinBox
 from utils.capcut_notice import watch_capcut_selection
-from ui.help import bind_help
 
 try:
     from i18n import current_source_text, t
@@ -76,14 +75,6 @@ def _build_collapsible_section(title: str, start_expanded: bool = True):
     wrapper_layout.addWidget(toggle_btn)
     wrapper_layout.addWidget(content)
     return wrapper, content_layout
-
-
-def _build_hidden_status_widgets(gui):
-    gui.workflow_hint_label = QLabel()
-    gui.workflow_hint_label.setObjectName("helperLabel")
-    gui.workflow_hint_label.setWordWrap(True)
-    gui.workflow_hint_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
-    gui.workflow_hint_label.setTextInteractionFlags(Qt.NoTextInteraction)
 
 
 def _build_style_preset_card(title: str, line_one: str, line_two: str, radio: QRadioButton):
@@ -198,7 +189,6 @@ def _update_device_label(gui):
 
 
 def build_start_group(gui, left_layout):
-    _build_hidden_status_widgets(gui)
 
     gui.video_path_edit = QLineEdit()
     gui.video_path_edit.setPlaceholderText("Choose one video to process...")
@@ -233,7 +223,7 @@ def build_start_group(gui, left_layout):
     workflow_shell, workflow_shell_layout = _section_card()
     workflow_shell_layout.setSpacing(12)
 
-    workflow_title = QLabel("Workflow")
+    workflow_title = QLabel("Edit workflow")
     workflow_title.setObjectName("statusHeadline")
     workflow_shell_layout.addWidget(workflow_title)
 
@@ -344,21 +334,19 @@ def build_start_group(gui, left_layout):
         gui.workflow_tab_buttons[page_key] = btn
         return btn
 
-    _add_tab("Media", 0, "media", checked=True)
-    gui.audio_tab_btn = _add_tab("Audio", 1, "audio")
+    _add_tab("1  Media", 0, "media", checked=True)
+    gui.audio_tab_btn = _add_tab("2  Audio", 1, "audio")
     gui.audio_tab_btn.setEnabled(False)
-    _add_tab("Language", 2, "language")
-    _add_tab(t("Context"), 3, "characters")
-    _add_tab("Voice", 4, "voice")
-    _add_tab("Style", 5, "style")
-    _add_tab(t("Video Layout"), 6, "layout")
-    _add_tab(t("Summary"), 7, "summary")
-    _add_tab(t("Result assessment"), 8, "review")
-    _add_tab("Advanced", 9, "advanced")
-    for page_key, tab_btn in gui.workflow_tab_buttons.items():
-        bind_help(tab_btn, f"editor.tab_{page_key}")
-    for page_key, container in gui.workflow_page_containers.items():
-        bind_help(container, f"editor.tab_{page_key}")
+    _add_tab("3  Language", 2, "language")
+    _add_tab("4  Context", 3, "characters")
+    _add_tab("5  Voice", 4, "voice")
+    _add_tab("6  Style", 5, "style")
+    _add_tab("7  Layout", 6, "layout")
+    _add_tab("8  Summary", 7, "summary")
+    review_tab = _add_tab("Review", 8, "review")
+    review_tab.setVisible(False)
+    advanced_tab = _add_tab("Advanced", 9, "advanced")
+    advanced_tab.setVisible(False)
     gui.show_progress_btn = QPushButton("Show Progress")
     gui.show_progress_btn.clicked.connect(gui.show_active_progress_dialog)
     gui.show_progress_btn.setVisible(False)
@@ -442,15 +430,9 @@ def build_start_group(gui, left_layout):
     gui.audio_handling_combo.addItem("Cleaner voice (remove original voice)", "clean")
     gui.audio_handling_combo.setCurrentIndex(0)
     audio_cleanup_layout.addWidget(gui.audio_handling_combo)
-    gui.audio_handling_hint_label = QLabel("Fast transcribes the full source mix. Cleaner separates vocals for transcription; choose Music Layer separately for the final mix.", gui)
-    gui.audio_handling_hint_label.setObjectName("helperLabel")
-    gui.audio_handling_hint_label.setWordWrap(True)
-    audio_cleanup_layout.addWidget(gui.audio_handling_hint_label)
 
     output_layout.addWidget(audio_cleanup_card)
     characters_layout.addWidget(gui.character_controller.build_panel())
-    if getattr(gui.character_controller, "series_button", None) is not None:
-        bind_help(gui.character_controller.series_button, "series_memory.dialog")
 
     if hasattr(gui, "update_speaker_diarization_availability"):
         gui.update_speaker_diarization_availability()
@@ -491,10 +473,6 @@ def build_start_group(gui, left_layout):
 
     hybrid_card, hybrid_layout = _section_card()
     hybrid_layout.addWidget(_section_title("Hybrid OCR + STT"))
-    hybrid_hint = QLabel(t("Compare OCR and speech recognition side by side to recover missed dialogue and filter out on-screen text."))
-    hybrid_hint.setObjectName("helperLabel")
-    hybrid_hint.setWordWrap(True)
-    hybrid_layout.addWidget(hybrid_hint)
     gui.hybrid_compare_btn = QPushButton(t("Compare OCR + STT"))
     gui.hybrid_compare_btn.clicked.connect(lambda: gui.open_hybrid_transcript_dialog())
     hybrid_layout.addWidget(gui.hybrid_compare_btn)
@@ -633,11 +611,7 @@ def build_start_group(gui, left_layout):
     voice_timing_card, voice_timing_layout = _section_card()
     timing_title = QLabel("Voice timing synchronization")
     timing_title.setObjectName("sectionTitle")
-    timing_hint = QLabel("Controls how generated voice timing follows the subtitle timeline.")
-    timing_hint.setObjectName("helperLabel")
-    timing_hint.setWordWrap(True)
     voice_timing_layout.addWidget(timing_title)
-    voice_timing_layout.addWidget(timing_hint)
     voice_timing_layout.addWidget(gui.voice_timing_sync_combo)
     voice_timing_layout.addWidget(gui.voice_rhythm_extend_cb)
     voice_layout.addWidget(voice_timing_card)
@@ -982,10 +956,6 @@ def build_start_group(gui, left_layout):
     gui.saved_audio_mix_presets = NamedPresets(gui, settings=gui.settings, key="custom_audio_mix_presets",
         capture=lambda: capture_preset(gui), apply=lambda value: apply_preset(gui, value))
     audio_mix_inner_layout.addWidget(gui.saved_audio_mix_presets)
-    gui.audio_mix_preset_hint_label = QLabel("Optional shortcut for Original/TTS. Track Volumes below remain authoritative; Music is independent.", gui)
-    gui.audio_mix_preset_hint_label.setObjectName("helperLabel")
-    gui.audio_mix_preset_hint_label.setWordWrap(True)
-    audio_mix_inner_layout.addWidget(gui.audio_mix_preset_hint_label)
     audio_mix_layout.addWidget(audio_mix_inner_card)
 
     audio_tracks_card, audio_tracks_layout = _section_card()
@@ -1077,8 +1047,6 @@ def build_start_group(gui, left_layout):
     gui.video_summary_controller = VideoSummaryController(gui, summary_page, summary_layout)
     from ui.controllers.result_review_controller import ResultReviewController
     gui.result_review_controller = ResultReviewController(gui, review_layout)
-    if getattr(gui.result_review_controller, "details_button", None) is not None:
-        bind_help(gui.result_review_controller.details_button, "result_review.dialog")
 
     for page in pages:
         if page is not summary_page:

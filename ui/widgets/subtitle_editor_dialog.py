@@ -25,7 +25,6 @@ try:
 except ImportError:
     from ui.i18n import t
 
-from ui.help import bind_help, create_help_button
 
 
 def _timecode(seconds: float) -> str:
@@ -77,13 +76,11 @@ class SubtitleEditorDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(10)
-        bind_help(self, "subtitle_editor.dialog")
 
         title_row = QHBoxLayout()
         title = QLabel("Subtitle Editor")
         title.setStyleSheet("font-size: 18px; font-weight: 700; color: #f5f9ff;")
         title_row.addWidget(title, 1)
-        title_row.addWidget(create_help_button(self, "subtitle_editor.dialog"))
         root.addLayout(title_row)
         hint = QLabel(
             "Review translated subtitles in one place. Update preserves timing, speakers, styles, and other metadata. "

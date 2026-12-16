@@ -21,7 +21,7 @@ class TestFeedbackAction(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_header_bar_has_feedback_action(self):
+    def test_header_keeps_work_actions_without_guide_or_feedback(self):
         gui = MagicMock()
         gui.run_all_btn = QPushButton("Run All")
         gui.export_btn = QPushButton("Export")
@@ -38,14 +38,14 @@ class TestFeedbackAction(unittest.TestCase):
         self.assertIsNotNone(menu)
 
         actions = [a.text() for a in menu.actions()]
-        self.assertIn("Feedback", actions)
+        self.assertNotIn("Feedback", actions)
+        self.assertFalse(any("F1" in title for title in actions))
         self.assertIn("Settings", actions)
         self.assertIn("Clean", actions)
         self.assertIn("Exit", actions)
 
-        # Trigger feedback action
-        gui.feedback_action.trigger()
-        gui.open_feedback_dialog.assert_called_once()
+        gui.settings_action.trigger()
+        gui.open_model_settings_dialog.assert_called_once()
 
     @patch.object(QDialog, "exec")
     def test_open_feedback_dialog_structure(self, mock_exec):
