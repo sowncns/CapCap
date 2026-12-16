@@ -48,7 +48,7 @@ def canvas_ratio(value):
     return tuple(map(float, key.split(":")))
 
 
-def resolve_output_dimensions(src_w, src_h, quality="source", canvas="source"):
+def resolve_output_dimensions(src_w, src_h, quality="source", canvas="source", *, upscale=False):
     key = normalize_canvas(canvas)
     if key.startswith("size:"):
         return canvas_ratio(key)  # Explicit size overrides quality, including upscale.
@@ -69,10 +69,10 @@ def resolve_output_dimensions(src_w, src_h, quality="source", canvas="source"):
         if edge is None:
             return None, None
         if ratio is None:
-            if min(src_w, src_h) <= edge:
+            if not upscale and min(src_w, src_h) <= edge:
                 return None, None
             ratio = (src_w, src_h)
         scale = edge / min(ratio)
-        if src_w <= ratio[0] * scale and src_h <= ratio[1] * scale:
+        if not upscale and src_w <= ratio[0] * scale and src_h <= ratio[1] * scale:
             scale = min(src_w / ratio[0], src_h / ratio[1])
     return tuple(max(2, int(v * scale // 2 * 2)) for v in ratio)

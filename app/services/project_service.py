@@ -5,11 +5,50 @@ import json
 import os
 import re
 import tempfile
+from uuid import uuid4
 from typing import Any
 
 from core.models import Segment, coerce_segments
 from core.state import ProjectState
 from ocr_quality import ocr_quality
+
+try:
+    from capcap_rust_accel import project_bytes, read_project
+except (ImportError, OSError):
+    project_bytes = read_project = None
+
+try:
+    from capcap_rust_accel import save_compact, visual_cache_valid
+except (ImportError, OSError):
+    save_compact = visual_cache_valid = None
+
+
+def valid_visual_cache(data, source, stat, *, check_thumbnails=False):
+    if not isinstance(data, dict) or data.get("visual_version") != 4:
+        return False
+    cached = data.get("source")
+    if not isinstance(cached, str) or data.get("size") != stat.st_size:
+        return False
+    if cached != source:
+        # Reuse a moved file only when its identity still matches.
+        if os.path.basename(cached).lower() != os.path.basename(source).lower():
+            return False
+    if data.get("mtime_ns") != stat.st_mtime_ns:
+        return False
+    paths = [path for _, path in data.get("thumbnails", [])] if check_thumbnails else []
+    if visual_cache_valid is not None and stat.st_mtime_ns >= 0:
+        return visual_cache_valid(source, stat.st_size, stat.st_mtime_ns, paths)
+    return all(os.path.isfile(path) for path in paths)
+
+
+def _read_json(path):
+    if read_project is not None:
+        try:
+            return json.loads(read_project(path))
+        except (TypeError, OSError):
+            pass
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
 
 
 class ProjectService:
@@ -58,8 +97,7 @@ class ProjectService:
         return state
 
     def load_project(self, state_path: str) -> ProjectState:
-        with open(state_path, "r", encoding="utf-8") as handle:
-            return ProjectState.from_dict(json.load(handle))
+        return ProjectState.from_dict(_read_json(state_path))
 
     def save_project(self, state: ProjectState) -> str:
         self._ensure_project_dirs(state.project_root)
@@ -72,15 +110,24 @@ class ProjectService:
     def _write_json_atomically(path, payload, *, compact=False):
         # Queue cancellation can terminate a worker between writes. Publish a
         # complete JSON atomically so the previous saved project remains readable.
+        if compact and save_compact is not None:
+            data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            save_compact(path, uuid4().int, data)
+            return
         temporary = None
         try:
-            with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=os.path.dirname(path),prefix=".project-",suffix=".tmp",delete=False) as handle:
+            with tempfile.NamedTemporaryFile(mode="wb", dir=os.path.dirname(path), prefix=".project-", suffix=".tmp", delete=False) as handle:
                 temporary = handle.name
                 # Avoid one Python/file-wrapper write per JSON token. Large
                 # timelines and word timestamps otherwise block the UI on
                 # hundreds of thousands of tiny writes during autosave.
-                handle.write(json.dumps(payload, ensure_ascii=False,
-                    indent=None if compact else 2, separators=(",", ":") if compact else None))
+                if project_bytes is not None:
+                    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                    handle.write(project_bytes(data, not compact))
+                else:
+                    data = json.dumps(payload, ensure_ascii=False, indent=None if compact else 2,
+                                      separators=(",", ":") if compact else None)
+                    handle.write(data.replace("\n", os.linesep).encode("utf-8"))
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary,path)
@@ -151,8 +198,7 @@ class ProjectService:
         path = state.artifacts.get(artifact_name, "")
         if not path or not os.path.exists(path):
             return default
-        with open(path, "r", encoding="utf-8") as handle:
-            return json.load(handle)
+        return _read_json(path)
 
     def load_segment_artifact(self, state: ProjectState, artifact_name: str) -> list[Segment]:
         payload = self.load_json_artifact(state, artifact_name, default=[])

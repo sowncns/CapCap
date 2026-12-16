@@ -219,6 +219,28 @@ class TestNativeMuxProgress(unittest.TestCase):
 
 
 class TestExportQualitySelection(unittest.TestCase):
+    def test_resolution_presets_and_fast_encoder(self):
+        from PySide6.QtWidgets import QApplication
+        from ui.controllers.preview_controller import ExportSummaryDialog
+        from h264_encoding import encoder_args
+        app = QApplication.instance() or QApplication([])
+        for canvas, expected in (("source", "size:2560x1440"), ("9:16", "size:1440x2560"),
+                                 ("size:800x800", "size:800x800")):
+            dialog = ExportSummaryDialog(None, "", source_size=(1920, 1080), canvas=canvas)
+            combo = dialog.resolution_combo
+            self.assertEqual(combo.currentData()[1], expected)
+            if canvas == "source":
+                self.assertEqual([combo.itemData(i) for i in range(1, combo.count())], [
+                    ("720p", "size:1280x720", False), ("1080p", "size:1920x1080", False),
+                    ("1080p", "size:1920x1080", True), ("1440p", "size:2560x1440", False),
+                    ("2160p", "size:3840x2160", False)])
+            dialog.deleteLater()
+        app.processEvents()
+        for encoder in ("libx264", "h264_qsv", "h264_nvenc", "h264_amf"):
+            for profile in ("medium", "low"):
+                self.assertEqual(encoder_args(encoder, video_quality=profile + "_fast"),
+                                 encoder_args(encoder, fast=True, video_quality=profile))
+
     def test_dialog_keeps_two_profiles_and_migrates_removed_settings(self):
         from PySide6.QtWidgets import QApplication
         from ui.controllers.preview_controller import ExportSummaryDialog

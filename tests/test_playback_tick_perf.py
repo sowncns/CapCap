@@ -58,6 +58,21 @@ class _NoIterLayers:
         raise AssertionError("Skipped track layers must not be iterated during playback ticks")
 
 
+class TestSubtitleLookup(unittest.TestCase):
+    def test_overlapping_unsorted_cues_seeks_and_edits(self):
+        from ui.main_window import VideoTranslatorGUI as GUI
+        gui = SimpleNamespace()
+        rows = [dict(start=3., end=5.), dict(start=1., end=4.), dict(start=2., end=6.)]
+        secondary = [dict(start=0., end=10.)]
+        for t, expected in [(3000,[0,1,2]), (4000,[0,2]), (6000,[2]), (6001,[]),
+                            (6000,[2]), (2000,[1,2]), (999,[])]:
+            self.assertEqual(GUI._find_active_segment_indices(gui,t,rows), expected)
+            self.assertEqual(GUI._find_active_segment_indices(gui,t,secondary), [0])
+        GUI._apply_segment_timing(gui, rows[0], 0., 1.)
+        self.assertEqual(GUI._find_active_segment_indices(gui, 999, rows), [0])
+        self.assertEqual(GUI._find_active_segment_indices(gui, 1000, rows), [1])
+
+
 class TestTrackLabelBarScrollConnections(unittest.TestCase):
     def test_set_timeline_connects_vertical_only_not_horizontal(self):
         from ui.views.editor.track_labels import TrackLabelBar

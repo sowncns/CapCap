@@ -10,6 +10,7 @@ containers (MP4, MKV, WebM) or fallback audio streams.
 from __future__ import annotations
 
 import collections
+from functools import lru_cache
 import io
 import math
 import os
@@ -18,6 +19,13 @@ from typing import Iterator, Optional, Tuple, Union
 
 import numpy as np
 import soundfile as sf
+
+try:
+    from capcap_rust_accel import downmix, resample_fir
+except (ImportError, OSError):
+    downmix = resample_fir = None
+if os.getenv("CAPCAP_RUST_AUDIO") == "0":
+    downmix = resample_fir = None
 
 try:
     from capcap_rust_accel import ThumbnailCache, waveform_block as _native_waveform
@@ -32,6 +40,13 @@ try:
     import av.error
 except ImportError:
     av = None
+
+
+def mean_channels(pcm, axis):
+    if (downmix is not None and pcm.dtype == np.float32 and pcm.flags.c_contiguous
+            and 1 <= pcm.shape[axis] <= 7):
+        return downmix(pcm, axis == 0)
+    return np.mean(pcm, axis=axis, dtype=np.float32)
 
 
 def _downmix_to_mono(pcm: np.ndarray) -> np.ndarray:
@@ -49,16 +64,28 @@ def _downmix_to_mono(pcm: np.ndarray) -> np.ndarray:
     if pcm.ndim == 1:
         return pcm
     if pcm.ndim == 2:
-        # If shape is (samples, channels) e.g. SoundFile
-        if pcm.shape[1] <= 8 and pcm.shape[0] >= pcm.shape[1]:
-            return np.mean(pcm, axis=1, dtype=np.float32)
-        # If shape is (channels, samples) e.g. PyAV planar
-        if pcm.shape[0] <= 8:
-            return np.mean(pcm, axis=0, dtype=np.float32)
-        # Fallback average along smallest axis
-        axis = 0 if pcm.shape[0] < pcm.shape[1] else 1
-        return np.mean(pcm, axis=axis, dtype=np.float32)
+        # SoundFile interleaves channels and PyAV uses planar buffers.
+        return mean_channels(pcm, 0 if pcm.shape[0] < pcm.shape[1] else 1)
     return pcm.flatten().astype(np.float32)
+
+
+@lru_cache(maxsize=16)
+def _resampling_taps(up, down):
+    from scipy.signal import firwin
+    factor = max(up, down)
+    taps = firwin(20 * factor + 1, 1.0 / factor, window=("kaiser", 5.0)).astype(np.float32)
+    taps *= up
+    taps.setflags(write=False)
+    return taps
+
+
+def _polyphase_audio(pcm, up, down):
+    if (resample_fir is not None and pcm.dtype == np.float32 and pcm.ndim == 1
+            and pcm.flags.c_contiguous and up != down and max(up, down) <= 4096
+            and len(pcm) * up <= down * 128 * 1024 * 1024):
+        return resample_fir(pcm, _resampling_taps(up, down), up, down)
+    from scipy.signal import resample_poly
+    return resample_poly(pcm, up, down).astype(np.float32)
 
 
 def _resample_audio(pcm: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarray:
@@ -84,10 +111,7 @@ def _resample_audio(pcm: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarray
         gcd = math.gcd(orig_sr, target_sr)
         up = target_sr // gcd
         down = orig_sr // gcd
-        import scipy.signal
-
-        resampled = scipy.signal.resample_poly(pcm, up, down).astype(np.float32)
-        return resampled
+        return _polyphase_audio(pcm, up, down)
 
 
 def decode_audio(
@@ -125,11 +149,11 @@ def decode_audio(
                 for frame in container.decode(stream):
                     for rf in resampler.resample(frame):
                         arr = rf.to_ndarray()
-                        mono = np.mean(arr, axis=0, dtype=np.float32) if arr.ndim == 2 else arr.flatten().astype(np.float32)
+                        mono = mean_channels(arr, 0) if arr.ndim == 2 else arr.flatten().astype(np.float32)
                         frames.append(mono)
                 for rf in resampler.resample(None):
                     arr = rf.to_ndarray()
-                    mono = np.mean(arr, axis=0, dtype=np.float32) if arr.ndim == 2 else arr.flatten().astype(np.float32)
+                    mono = mean_channels(arr, 0) if arr.ndim == 2 else arr.flatten().astype(np.float32)
                     frames.append(mono)
                 container.close()
                 if not frames:
@@ -161,11 +185,11 @@ def decode_audio(
                 for frame in container.decode(stream):
                     for rf in resampler.resample(frame):
                         arr = rf.to_ndarray()
-                        mono = np.mean(arr, axis=0, dtype=np.float32) if arr.ndim == 2 else arr.flatten().astype(np.float32)
+                        mono = mean_channels(arr, 0) if arr.ndim == 2 else arr.flatten().astype(np.float32)
                         frames.append(mono)
                 for rf in resampler.resample(None):
                     arr = rf.to_ndarray()
-                    mono = np.mean(arr, axis=0, dtype=np.float32) if arr.ndim == 2 else arr.flatten().astype(np.float32)
+                    mono = mean_channels(arr, 0) if arr.ndim == 2 else arr.flatten().astype(np.float32)
                     frames.append(mono)
                 container.close()
                 if not frames:
@@ -312,9 +336,7 @@ class AudioReader:
             self._sf_file.seek(m_start)
             data = self._sf_file.read(m_count, dtype="float32")
             mono = _downmix_to_mono(data)
-            import scipy.signal
-
-            resampled = scipy.signal.resample_poly(mono, up, down).astype(np.float32)
+            resampled = _polyphase_audio(mono, up, down)
 
         target_offset = int(round(start_sample - (m_start * self.sample_rate / self._orig_sr)))
         target_offset = max(0, target_offset)
@@ -382,7 +404,7 @@ class AudioReader:
                 resampled_parts = []
                 for rf in self._av_resampler.resample(frame):
                     arr = rf.to_ndarray()
-                    mono = np.mean(arr, axis=0, dtype=np.float32) if arr.ndim == 2 else arr.flatten().astype(np.float32)
+                    mono = mean_channels(arr, 0) if arr.ndim == 2 else arr.flatten().astype(np.float32)
                     resampled_parts.append(mono)
 
                 if resampled_parts:
@@ -402,7 +424,7 @@ class AudioReader:
                     try:
                         for rf in self._av_resampler.resample(None):
                             arr = rf.to_ndarray()
-                            mono = np.mean(arr, axis=0, dtype=np.float32) if arr.ndim == 2 else arr.flatten().astype(np.float32)
+                            mono = mean_channels(arr, 0) if arr.ndim == 2 else arr.flatten().astype(np.float32)
                             self._av_buffer = np.concatenate([self._av_buffer, mono]) if len(self._av_buffer) else mono
                     except (EOFError, StopIteration, av.FFmpegError):
                         pass
@@ -470,6 +492,12 @@ def convert_audio_to_wav_16k_mono(
 WAVEFORM_ALGO_VERSION = 1
 
 
+try:
+    from capcap_rust_accel import WaveCache
+except (ImportError, OSError):
+    WaveCache = None
+
+
 class BoundedWaveformCache:
     """Bounded in-memory LRU cache for waveform envelopes with version and fingerprinting."""
 
@@ -477,6 +505,7 @@ class BoundedWaveformCache:
         self.max_bytes = max_bytes
         self.max_entries = max_entries
         self.current_bytes = 0
+        self._native = WaveCache(max_bytes, max_entries) if WaveCache else None
         self._cache: collections.OrderedDict[tuple, tuple[list[float], float]] = collections.OrderedDict()
         self._lock = threading.Lock()
 
@@ -498,6 +527,8 @@ class BoundedWaveformCache:
 
     def get(self, key: tuple) -> Optional[tuple[list[float], float]]:
         with self._lock:
+            if self._native is not None:
+                return self._native.get(repr(key))
             if key in self._cache:
                 self._cache.move_to_end(key)
                 return self._cache[key]
@@ -507,9 +538,15 @@ class BoundedWaveformCache:
         waveform, _dur = value
         entry_bytes = len(waveform) * 8 + 128
         with self._lock:
+            if self._native is not None:
+                self._native.put(repr(key), waveform, _dur)
+                self.current_bytes = self._native.used
+                return
             if key in self._cache:
                 old_wf, _ = self._cache.pop(key)
                 self.current_bytes -= (len(old_wf) * 8 + 128)
+            if entry_bytes > self.max_bytes or self.max_entries <= 0:
+                return
 
             while (
                 (self.current_bytes + entry_bytes > self.max_bytes or len(self._cache) >= self.max_entries)
@@ -523,6 +560,8 @@ class BoundedWaveformCache:
 
     def clear(self) -> None:
         with self._lock:
+            if self._native is not None:
+                self._native.clear()
             self._cache.clear()
             self.current_bytes = 0
 
@@ -874,7 +913,7 @@ def build_waveform(
                         for frame in container.decode(astream):
                             arr = frame.to_ndarray()
                             if arr.ndim == 2:
-                                arr = np.mean(arr, axis=0, dtype=np.float32)
+                                arr = mean_channels(arr, 0)
                             else:
                                 arr = arr.flatten().astype(np.float32)
                             if arr.size > 0:
@@ -941,7 +980,7 @@ def build_waveform(
             for frame in container.decode(astream):
                 arr = frame.to_ndarray()
                 if arr.ndim == 2:
-                    arr = np.mean(arr, axis=0, dtype=np.float32)
+                    arr = mean_channels(arr, 0)
                 else:
                     arr = arr.flatten().astype(np.float32)
 

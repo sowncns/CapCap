@@ -13,6 +13,12 @@ import threading
 from bisect import bisect_left
 from collections import OrderedDict
 from uuid import uuid4
+try:
+    from capcap_rust_accel import SubtitleIndex
+except (ImportError, OSError):
+    SubtitleIndex = None
+if os.getenv("CAPCAP_RUST_LAYERS") == "0":
+    SubtitleIndex = None
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QHBoxLayout, QPushButton, QToolButton, QLabel, QLineEdit,
@@ -3310,36 +3316,22 @@ class VideoTranslatorGUI(QMainWindow):
             cache_dir = os.path.join(self.get_workspace_temp_root(create=True), "timeline_visuals")
             digest = hashlib.md5(source_abs.encode("utf-8")).hexdigest()[:12]
             manifest_path = os.path.join(cache_dir, f"{digest}.json")
-            candidates = [manifest_path]
-            # A packaged build can be launched with a copied video (for
-            # example, the same file moved from media/ to Downloads).  The
-            # launcher cache is still reusable in that case, but its
-            # path-based digest no longer matches.  Fall back to a manifest
-            # with the same filename and byte size, while retaining the
-            # normal exact path/mtime validation as the first choice.
-            if os.path.isdir(cache_dir):
-                candidates.extend(
-                    path for path in glob.glob(os.path.join(cache_dir, "*.json"))
-                    if path != manifest_path
-                )
-            for candidate in candidates:
+            from services.project_service import _read_json, valid_visual_cache
+
+            def candidates():
+                yield manifest_path
+                # Only scan other manifests after an exact path miss.
+                for path in glob.iglob(os.path.join(cache_dir, "*.json")):
+                    if path != manifest_path:
+                        yield path
+
+            for candidate in candidates():
                 try:
-                    with open(candidate, "r", encoding="utf-8") as handle:
-                        data = json.load(handle)
+                    data = _read_json(candidate)
+                    if valid_visual_cache(data, source_abs, stat):
+                        return data
                 except (OSError, ValueError, TypeError):
                     continue
-                exact = (
-                    data.get("source") == source_abs
-                    and int(data.get("size", -1)) == int(stat.st_size)
-                    and int(data.get("mtime_ns", -1)) == int(getattr(stat, "st_mtime_ns", 0))
-                )
-                compatible_copy = (
-                    os.path.basename(str(data.get("source", ""))).lower()
-                    == os.path.basename(source_abs).lower()
-                    and int(data.get("size", -1)) == int(stat.st_size)
-                )
-                if exact or compatible_copy:
-                    return data
             return None
         except (OSError, ValueError, TypeError):
             return None
@@ -3361,10 +3353,13 @@ class VideoTranslatorGUI(QMainWindow):
             data = {}
             if os.path.exists(manifest_path):
                 try:
-                    with open(manifest_path, "r", encoding="utf-8") as handle:
-                        loaded = json.load(handle)
-                        if isinstance(loaded, dict):
-                            data = loaded
+                    from services.project_service import _read_json, valid_visual_cache
+                    loaded = _read_json(manifest_path)
+                    if valid_visual_cache(loaded, source_abs, stat):
+                        data = loaded
+                    elif isinstance(loaded, dict) and set(loaded) == {"thumbnails"}:
+                        # A thumbnail worker can publish its partial result first.
+                        data["thumbnails"] = loaded["thumbnails"]
                 except (OSError, ValueError, TypeError):
                     data = {}
             data["visual_version"] = 4
@@ -3376,8 +3371,7 @@ class VideoTranslatorGUI(QMainWindow):
             if waveform is not None:
                 data["waveform"] = [round(float(v), 3) for v in waveform]
             data.setdefault("thumbnails", [])
-            with open(manifest_path, "w", encoding="utf-8") as handle:
-                json.dump(data, handle, separators=(",", ":"))
+            ProjectService._write_json_atomically(manifest_path, data, compact=True)
         except (OSError, ValueError, TypeError):
             return
 
@@ -5134,11 +5128,10 @@ class VideoTranslatorGUI(QMainWindow):
         if not timeline_path or not os.path.isfile(timeline_path):
             return False
         try:
-            import json
+            from services.project_service import _read_json
             from app.layers.timeline import Timeline
 
-            with open(timeline_path, "r", encoding="utf-8") as handle:
-                saved = json.load(handle)
+            saved = _read_json(timeline_path)
             loaded = Timeline.from_dict(saved)
             if not loaded.tracks:
                 return False
@@ -7800,9 +7793,8 @@ class VideoTranslatorGUI(QMainWindow):
             and interval_cache["stable_start"] <= time_seconds < interval_cache["stable_end"]
         ):
             return
+        from app.layers.visibility import layer_window
         tracked = []
-        stable_start = 0.0
-        stable_end = float("inf")
         for track in tracks:
             track_type = str(getattr(getattr(track, "type", ""), "value", getattr(track, "type", ""))).lower()
             track_name = str(getattr(track, "name", "") or "")
@@ -7814,26 +7806,11 @@ class VideoTranslatorGUI(QMainWindow):
                 layer_type = str(getattr(getattr(layer, "type", ""), "value", getattr(layer, "type", ""))).lower()
                 is_logo = layer_type == "image" and str(getattr(track, "name", "")) == "L1 Logo"
                 if layer_type in {"blur", "mask", "text"} or is_logo:
-                    tracked.append((layer.id, self._layer_is_active_at_preview_time(layer, time_seconds)))
-                    try:
-                        start_raw = getattr(layer, "start", None)
-                        if start_raw is None:
-                            start_raw = getattr(layer, "start_time", 0.0)
-                        end_raw = getattr(layer, "end", None)
-                        if end_raw is None:
-                            end_raw = getattr(layer, "end_time", 0.0)
-                        start = max(0.0, float(start_raw or 0.0))
-                        end = float(end_raw or 0.0)
-                    except (TypeError, ValueError):
-                        start, end = 0.0, 0.0
-                    if end > start:
-                        for boundary in (start, end):
-                            if boundary <= time_seconds:
-                                if boundary > stable_start:
-                                    stable_start = boundary
-                            elif boundary < stable_end:
-                                stable_end = boundary
-        signature = tuple(tracked)
+                    tracked.append(layer)
+        indices, stable_start, stable_end = layer_window(
+            tracked, time_seconds, self._layer_is_active_at_preview_time)
+        active_ids = {id(tracked[i]) for i in indices}
+        signature = tuple((layer.id, id(layer) in active_ids) for layer in tracked)
         interval_entry = {
             "signature": signature,
             "tracks_key": tracks_key,
@@ -7880,7 +7857,7 @@ class VideoTranslatorGUI(QMainWindow):
                     if hasattr(self.video_view, "clear_logo"):
                         self.video_view.clear_logo()
                     continue
-                active = [l for l in track.layers if self._layer_is_active_at_preview_time(l, time_seconds)]
+                active = [l for l in track.layers if id(l) in active_ids]
                 if active:
                     is_selected_logo = (
                         selected_id in {l.id for l in active}
@@ -7892,7 +7869,7 @@ class VideoTranslatorGUI(QMainWindow):
                 elif hasattr(self.video_view, "clear_logo"):
                     self.video_view.clear_logo()
             elif str(getattr(track, "name", "")) == "M1":
-                active_layers = [l for l in track.layers if self._layer_is_active_at_preview_time(l, time_seconds)]
+                active_layers = [l for l in track.layers if id(l) in active_ids]
                 # Keep the selected region in the editor overlay, but remove
                 # only that one layer from the expensive rendered effect
                 # while it is being edited on a paused frame.
@@ -7918,7 +7895,7 @@ class VideoTranslatorGUI(QMainWindow):
                     )
             elif str(getattr(track, "name", "")) == "B1":
                 overlay_regions = []
-                active_layers = [l for l in track.layers if self._layer_is_active_at_preview_time(l, time_seconds)]
+                active_layers = [l for l in track.layers if id(l) in active_ids]
                 for layer in active_layers:
                     overlay_regions.append(VideoTranslatorGUI._preview_blur_rect(layer))
                 if hasattr(self.video_view, "set_blur_regions_normalized"):
@@ -10694,6 +10671,7 @@ class VideoTranslatorGUI(QMainWindow):
             self._syncing_hidden_editor_text = False
 
     def _apply_segment_timing(self, segment: dict, start: float, end: float):
+        self._playback_subtitle_activity_cache = None
         segment["start"] = float(start)
         segment["end"] = float(end)
         if "tts_group_start" in segment or "tts_group_end" in segment:
@@ -12538,6 +12516,7 @@ class VideoTranslatorGUI(QMainWindow):
             self.set_selected_segment_index(active_index, sync_ui=False)
 
     def sync_segment_editor_rows(self):
+        self._playback_subtitle_activity_cache = None
         if not hasattr(self, "segment_editor_layout") or getattr(self, "_syncing_segment_editor", False):
             return
         if not self._is_subtitle_inspector_details_visible():
@@ -15517,6 +15496,7 @@ class VideoTranslatorGUI(QMainWindow):
         return base
 
     def apply_segments_to_timeline(self):
+        self._playback_subtitle_activity_cache = None
         segs = self.get_active_segments()
         if segs and getattr(self, "current_translated_segments", None):
             if any(s.get("pre_speed_ratio") is None for s in segs):
@@ -15928,6 +15908,23 @@ class VideoTranslatorGUI(QMainWindow):
         source = segments or []
         cache = getattr(self, "_playback_subtitle_activity_cache", None)
         source_key = (id(segments), len(source))
+        if SubtitleIndex is not None and source:
+            # Keep primary and secondary indices across alternating bilingual
+            # queries. Holding the list prevents reuse of a stale object id.
+            indices = cache.get("indices", {}) if isinstance(cache, dict) else {}
+            if source_key in indices:
+                return indices[source_key][1].at(position_seconds)
+            try:
+                times = [(float(s.get("start", 0.)), float(s.get("end", 0.))) for s in source]
+                index = SubtitleIndex(times)
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                pass
+            else:
+                if len(indices) >= 2:
+                    indices.pop(next(iter(indices)))
+                indices[source_key] = (source, index)
+                self._playback_subtitle_activity_cache = {"indices": indices}
+                return index.at(position_seconds)
         if cache and cache.get("source_key") == source_key:
             # The end is exclusive so a tick landing exactly on the next cue
             # boundary recalculates the active set immediately.
@@ -15948,12 +15945,15 @@ class VideoTranslatorGUI(QMainWindow):
                 end_s = float(seg.get("end", 0.0))
             except (TypeError, ValueError):
                 continue
+            # The last cue includes its endpoint but must disappear immediately after.
+            if idx == len(source) - 1:
+                end_s = math.nextafter(end_s, math.inf)
             for boundary in (start_s, end_s):
                 if boundary <= position_seconds:
                     previous_boundary = max(previous_boundary, boundary)
                 else:
                     next_boundary = boundary if next_boundary is None else min(next_boundary, boundary)
-            if (start_s <= position_seconds < end_s) or (idx == len(source) - 1 and start_s <= position_seconds <= end_s):
+            if start_s <= position_seconds < end_s:
                 result.append(idx)
         stable_start = previous_boundary
         stable_end = next_boundary if next_boundary is not None else float("inf")

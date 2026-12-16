@@ -10,6 +10,15 @@ from collections import deque
 from functools import lru_cache
 
 from audio_output import audio_encoding_args
+try:
+    from capcap_rust_accel import karaoke_events
+except (ImportError, OSError):
+    karaoke_events = None
+try:
+    from capcap_rust_accel import ass_cues, word_times
+except (ImportError, OSError):
+    ass_cues = word_times = None
+
 from runtime_paths import asset_path, bin_path, temp_path
 from video_filter_chain import (
     build_video_color_chain,
@@ -1316,6 +1325,18 @@ def _map_target_word_timings(text: str, source_words, segment_duration: float) -
     if not target_spans:
         return []
 
+    if word_times is not None:
+        # Keep Python's Unicode word classification for accented and CJK text.
+        weights = [_word_weight(text[a:b]) for a, b in target_spans]
+        try:
+            source = [(w["start_rel"], w["end_rel"], w["weight"]) for w in source_words or ()]
+            times = word_times(weights, source, segment_duration)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            pass
+        else:
+            return [dict(span=span, start_rel=a, end_rel=b)
+                    for span, (a, b) in zip(target_spans, times)]
+
     if not source_words:
         total_weight = sum(_word_weight(text[start:end]) for start, end in target_spans) or len(target_spans)
         cursor = 0.0
@@ -1421,6 +1442,15 @@ def _build_karaoke_dialogue_events(
     if not mapped_words:
         return events
 
+    if karaoke_events is not None:
+        words = [(float(start_seconds) + float(m["start_rel"]),
+                  float(start_seconds) + float(m["end_rel"]), *m["span"]) for m in mapped_words]
+        try:
+            return events + karaoke_events(source_text, words, highlight_color or "&H00E5FF",
+                                            position_tag or "", mv)
+        except (TypeError, ValueError, OverflowError):
+            pass
+
     for mapped in mapped_words:
         word_start = float(start_seconds) + float(mapped["start_rel"])
         word_end = float(start_seconds) + float(mapped["end_rel"])
@@ -1486,6 +1516,33 @@ def _apply_keyword_highlight(text: str, *, highlight_color: str, manual_highligh
             + highlighted[end:]
         )
     return highlighted
+
+
+def _ass_cue_rows(content):
+    """Parse once so background measurement and dialogue use identical rows."""
+    if ass_cues is not None:
+        rows = ass_cues(content)
+        if rows is not None:
+            return rows
+    pattern = re.compile(
+        r'\d+\s*\n'
+        r'(\d{2}:\d{2}:\d{2},\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2},\d{3})\s*\n'
+        r'(.*?)(?=\n\s*\n\s*\d|\s*$)',
+        re.DOTALL
+    )
+
+    rows = []
+    ends = []
+    for match in pattern.finditer(content.strip() + "\n\n"):
+        a, b, text = match.groups()
+        start, end = _srt_time_to_seconds(a), _srt_time_to_seconds(b)
+        row = next((i for i, last in enumerate(ends) if last <= start), len(ends))
+        if row == len(ends):
+            ends.append(end)
+        else:
+            ends[row] = max(ends[row], end)
+        rows.append((start, end, _srt_time_to_ass(a), _srt_time_to_ass(b), text.strip(), row))
+    return rows
 
 
 def srt_to_ass(srt_path: str,
@@ -1720,30 +1777,14 @@ def srt_to_ass(srt_path: str,
     with open(srt_path, 'r', encoding='utf-8-sig') as f:
         content = f.read()
 
-    pattern = re.compile(
-        r'\d+\s*\n'
-        r'(\d{2}:\d{2}:\d{2},\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2},\d{3})\s*\n'
-        r'(.*?)(?=\n\s*\n\s*\d|\s*$)',
-        re.DOTALL
-    )
-
-    matches = list(pattern.finditer(content.strip() + "\n\n"))
+    matches = _ass_cue_rows(content)
     libass_background_layouts: list[dict | None] = [None] * len(matches)
     if full_background and matches:
         probe_cues: list[dict] = []
-        probe_rows: list[float] = []
         probe_line_height = max(20, int(font_size * 1.4))
-        for match in matches:
-            start_seconds = _srt_time_to_seconds(match.group(1))
-            end_seconds = _srt_time_to_seconds(match.group(2))
-            raw_probe_text = match.group(3).strip()
+        for _, _, _, _, raw_probe_text, row_index in matches:
             if single_line:
                 raw_probe_text = " ".join(part.strip() for part in raw_probe_text.splitlines() if part.strip())
-            row_index = next((idx for idx, last_end in enumerate(probe_rows) if last_end <= start_seconds), len(probe_rows))
-            if row_index == len(probe_rows):
-                probe_rows.append(end_seconds)
-            else:
-                probe_rows[row_index] = max(probe_rows[row_index], end_seconds)
             probe_cues.append({
                 "text": raw_probe_text,
                 "margin_v": int(max(0, margin_v + row_index * probe_line_height)),
@@ -1774,19 +1815,14 @@ def srt_to_ass(srt_path: str,
 
     events = []
     line_height = max(20, int(font_size * 1.4))
-    row_last_end: list[float] = []
-    for event_index, m in enumerate(matches):
-        start_seconds = _srt_time_to_seconds(m.group(1))
-        end_seconds = _srt_time_to_seconds(m.group(2))
-        start = _srt_time_to_ass(m.group(1))
-        end   = _srt_time_to_ass(m.group(2))
+    for event_index, cue in enumerate(matches):
+        start_seconds, end_seconds, start, end, raw_text, row_index = cue
         line_manual_highlights = []
         if isinstance(manual_highlights, list) and event_index < len(manual_highlights):
             line_manual_highlights = manual_highlights[event_index] or []
         line_word_timings = []
         if isinstance(word_timings, list) and event_index < len(word_timings):
             line_word_timings = word_timings[event_index] or []
-        raw_text = m.group(3).strip()
         line_speaker_color = ""
         if isinstance(speaker_colors, list) and event_index < len(speaker_colors):
             candidate = str(speaker_colors[event_index] or "").strip()
@@ -1799,20 +1835,6 @@ def srt_to_ass(srt_path: str,
             full_background_layout = libass_background_layouts[event_index] or _final_subtitle_layout(raw_text)
         style_key = (animation_style or "Static").strip().lower()
 
-        # Greedy row assignment: a segment goes to the first row whose
-        # last segment has already ended by the time this one starts. When
-        # two segments overlap, the later one gets a higher row index so it
-        # is drawn on a new line above the previous one.
-        row_index = 0
-        for r_idx, last_end in enumerate(row_last_end):
-            if last_end <= start_seconds:
-                row_index = r_idx
-                break
-        else:
-            row_index = len(row_last_end)
-            row_last_end.append(end_seconds)
-        if row_index < len(row_last_end):
-            row_last_end[row_index] = max(row_last_end[row_index], end_seconds)
         row_margin_v = row_index * line_height
         # Dialogue MarginV overrides the style MarginV rather than adding to
         # it. Preserve the configured subtitle padding for every row.

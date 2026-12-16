@@ -206,7 +206,8 @@ def main():
     app = QApplication.instance() or QApplication([])
     try:
         result = run_job(spec["workspace"], spec["video"], spec["config"], lambda text: print(text, flush=True),task=spec.get("task","full"))
-        Path(spec["result_file"]).write_text(json.dumps(result), encoding="utf-8")
+        from services.project_service import ProjectService
+        ProjectService._write_json_atomically(spec["result_file"], result, compact=True)
     except Exception:
         traceback.print_exc()
         raise SystemExit(1)

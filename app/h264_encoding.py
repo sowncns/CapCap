@@ -24,12 +24,13 @@ def strip_hwaccel_args(command):
 
 def quality_levels(video_quality="medium"):
     key = str(video_quality or "medium").strip().lower().replace(" ", "_").replace("-", "_")
-    if key in ("low", "fast", "economic"):
+    if key in ("low", "low_fast", "fast", "economic"):
         return dict(crf="26", cq="28", nvenc_preset="p2", x264_preset="veryfast")
     return dict(crf="22", cq="25", nvenc_preset="p3", x264_preset="fast")
 
 
 def encoder_args(encoder, *, fast=False, video_quality="medium"):
+    fast = fast or video_quality in ("medium_fast", "low_fast")
     levels = quality_levels(video_quality)
     if encoder == "h264_nvenc":
         options = ["-preset", "p2" if fast else levels["nvenc_preset"], "-cq", levels["cq"]]

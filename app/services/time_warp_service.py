@@ -251,29 +251,43 @@ class TimeWarpService:
             # Keep the per-cue fallback for malformed legacy timing data.
             plan = warps
         mapped = []
-        for s in segments:
-            new_s = dict(s)
+        targets = []
+        times = []
+
+        def copy_cue(cue):
+            row = dict(cue)
             try:
-                tl_start = float(s.get("start", 0.0))
-                tl_end = float(s.get("end", 0.0))
-                new_s["start"] = round(TimeWarpService.timeline_to_media_time(tl_start, plan), 3)
-                new_s["end"] = round(TimeWarpService.timeline_to_media_time(tl_end, plan), 3)
+                start, end = float(cue.get("start", 0.0)), float(cue.get("end", 0.0))
             except (TypeError, ValueError):
-                pass
-            if "words" in s and isinstance(s["words"], list):
-                new_words = []
-                for w in s["words"]:
-                    new_w = dict(w)
-                    try:
-                        w_start = float(w.get("start", 0.0))
-                        w_end = float(w.get("end", 0.0))
-                        new_w["start"] = round(TimeWarpService.timeline_to_media_time(w_start, plan), 3)
-                        new_w["end"] = round(TimeWarpService.timeline_to_media_time(w_end, plan), 3)
-                    except (TypeError, ValueError):
-                        pass
-                    new_words.append(new_w)
-                new_s["words"] = new_words
-            mapped.append(new_s)
+                return row
+            targets.append(row)
+            times.extend((start, end))
+            return row
+
+        for segment in segments:
+            row = copy_cue(segment)
+            if isinstance(segment.get("words"), list):
+                row["words"] = [copy_cue(word) for word in segment["words"]]
+            mapped.append(row)
+
+        try:
+            from capcap_rust_accel import map_cue_times
+        except (ImportError, OSError):
+            map_cue_times = None
+
+        if map_cue_times and isinstance(plan, WarpPlan):
+            spans = [(s.timeline_start, s.timeline_end, s.source_start,
+                      s.speed if s.type == "slow" else 0.0, s.duration) for s in plan]
+            times = map_cue_times(times, spans)
+        else:
+            try:
+                times = [TimeWarpService.timeline_to_media_time(t, plan) for t in times]
+            except (TypeError, ValueError):
+                return mapped
+
+        for i, cue in enumerate(targets):
+            cue["start"] = round(times[2*i], 3)
+            cue["end"] = round(times[2*i+1], 3)
         return mapped
 
     @staticmethod

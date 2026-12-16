@@ -492,6 +492,7 @@ class CapCapRemoteHandler(BaseHTTPRequestHandler):
             audio_path=str(payload.get("audio_path", "") or ""),
             subtitle_style=dict(payload.get("subtitle_style") or {}),
             output_quality=str(payload.get("output_quality", "source") or "source"),
+            video_quality=str(payload.get("video_quality") or "medium"),
             output_fps=str(payload.get("output_fps", "source") or "source"),
             output_ratio=str(payload.get("output_ratio", "source") or "source"),
             output_scale_mode=str(payload.get("output_scale_mode", "fit") or "fit"),

@@ -221,7 +221,8 @@ class QueuePanel(QWidget):
     def _start_jobs(self,job_ids=None):
         if editor_busy():
             QMessageBox.information(self,t("Processing"),t("A video is being processed. Wait or stop it before opening an editor."));return
-        pending=[j for j in self.store.jobs if j["status"]=="pending" and (job_ids is None or j["id"] in job_ids)]
+        from services.processing_queue import matching_jobs
+        pending = matching_jobs(self.store.jobs, "pending", job_ids)
         if not pending:return
         from services.project_work_mode import project_work_mode
         for job in pending:

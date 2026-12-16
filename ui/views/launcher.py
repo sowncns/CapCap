@@ -312,18 +312,10 @@ def _prepare_timeline_visual_cache(video_path: str, temp_root: str, progress_cb=
         if callable(progress_cb):
             progress_cb(t("Checking project cache..."), 20)
 
+        from services.project_service import ProjectService, _read_json, valid_visual_cache
         try:
-            with open(manifest_path, "r", encoding="utf-8") as handle:
-                existing = json.load(handle)
-            if (
-                int(existing.get("visual_version", 0)) == 4
-                and
-                existing.get("source") == source
-                and existing.get("size") == int(stat.st_size)
-                and existing.get("mtime_ns") == int(stat.st_mtime_ns)
-                and existing.get("waveform")
-                and all(os.path.exists(path) for _time, path in existing.get("thumbnails", []))
-            ):
+            existing = _read_json(manifest_path)
+            if valid_visual_cache(existing, source, stat, check_thumbnails=True) and existing.get("waveform"):
                 print("[Launcher] Timeline visuals loaded from cache")
                 if callable(progress_cb):
                     progress_cb(t("Project cache ready!"), 100)
@@ -348,8 +340,7 @@ def _prepare_timeline_visual_cache(video_path: str, temp_root: str, progress_cb=
                 "thumbnails": [],
             }
             try:
-                with open(manifest_path, "w", encoding="utf-8") as handle:
-                    json.dump(manifest, handle, indent=2)
+                ProjectService._write_json_atomically(manifest_path, manifest, compact=True)
             except OSError:
                 pass
             if callable(progress_cb):
@@ -470,11 +461,10 @@ def _prepare_timeline_visual_cache(video_path: str, temp_root: str, progress_cb=
         if is_cancelled and is_cancelled():
             return
 
-        with open(manifest_path, "w", encoding="utf-8") as handle:
-            json.dump({
-                "visual_version": 4, "source": source, "size": int(stat.st_size), "mtime_ns": int(stat.st_mtime_ns),
-                "duration_s": float(duration_s), "waveform": waveform, "thumbnails": thumbnails,
-            }, handle)
+        ProjectService._write_json_atomically(manifest_path, {
+            "visual_version": 4, "source": source, "size": int(stat.st_size), "mtime_ns": int(stat.st_mtime_ns),
+            "duration_s": float(duration_s), "waveform": waveform, "thumbnails": thumbnails,
+        }, compact=True)
         print(f"[Launcher] Timeline visuals prepared: waveform={len(waveform)}, thumbnails={len(thumbnails)}")
         if callable(progress_cb):
             progress_cb(t("Ready to open project!"), 100)

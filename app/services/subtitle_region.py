@@ -1,6 +1,7 @@
 """Find recurring, changing lines of text in source-video coordinates."""
 from dataclasses import dataclass
 from math import isfinite
+import os
 from statistics import median
 
 
@@ -39,35 +40,62 @@ class Line:
         return (self.top + self.bottom) / 2
 
 
-def _choose_region_with_bounds(lines, samples):
-    # Score each baseline by distinct frames, not the number of words on it.
-    candidates = []
+try:
+    from capcap_rust_accel import subtitle_bands
+except (ImportError, OSError):
+    subtitle_bands = None
+if os.getenv("CAPCAP_RUST_OCR") == "0":
+    subtitle_bands = None
+
+
+def _rank_bands(lines, samples, *, multiple):
+    if subtitle_bands is not None:
+        rows = [(l.frame, l.left, l.center, l.right, l.height) for l in lines]
+        try:
+            bands = subtitle_bands(rows, samples, multiple)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        else:
+            return [(score, [lines[i] for i in indices], y, h, offset, cx)
+                    for score, indices, y, h, offset, cx in bands]
+    required = max(2, samples // 5) if multiple else max(3, samples // 4)
+    max_offset, penalty = (.45, .8) if multiple else (.24, 1.)
+    raw_candidates = []
     for anchor in lines:
-        band = [line for line in lines
-                if abs(line.center - anchor.center) <= max(.009, anchor.height * .55)
-                and .55 <= line.height / anchor.height <= 1.8]
+        band = [
+            line for line in lines
+            if abs(line.center - anchor.center) <= max(.009, anchor.height * .55)
+            and .55 <= line.height / anchor.height <= 1.8
+        ]
         frames = {line.frame for line in band}
-        if len(frames) < max(3, samples // 4):
+        if len(frames) < required:
             continue
-        widths = [line.right - line.left for line in band]
-        # Reject stationary titles / channel labels with just detector jitter.
+        widths = [l.right - l.left for l in band]
         if max(widths) - min(widths) < max(.034, median(widths) * .12):
             continue
-        offset = median(abs((line.left + line.right) / 2 - .5) for line in band)
-        if offset > .24:
+        offset = median(abs((l.left + l.right) / 2 - .5) for l in band)
+        if offset > max_offset:
             continue
-        score = len(frames) * (1 - offset) * (1.25 if anchor.center >= .55 else 1)
-        candidates.append((score, band))
+        center = median(l.center for l in band)
+        height = median(l.height for l in band)
+        cx = median((l.left + l.right) / 2 for l in band)
+        score = len(frames) * (1 - offset * penalty) * (1.25 if anchor.center >= .55 else 1)
+        raw_candidates.append((score, band, center, height, offset, cx))
+    if not raw_candidates:
+        return []
+    raw_candidates.sort(key=lambda item: -item[0])
+
+    return raw_candidates
+
+
+def _choose_region_with_bounds(lines, samples):
+    candidates = _rank_bands(lines, samples, multiple=False)
     if not candidates:
         return None
-    candidates.sort(key=lambda pair: -pair[0])
-    score, best = candidates[0]
-    center = median(line.center for line in best)
-    height = median(line.height for line in best)
+    score, best, center, height, _, _ = candidates[0]
     # Two adjacent rows may be a single bilingual/multiline caption.
-    for other_score, other in candidates[1:]:
-        distance = abs(median(line.center for line in other) - center)
-        if distance > 2.2 * height and other_score >= score * .9:
+    for other_score, _, other_center, *_ in candidates[1:]:
+        if abs(other_center - center) > 2.2 * height and other_score >= score * .9:
             return None
     frames = {line.frame for line in best}
     nearby = [line for line in lines if line.frame in frames
@@ -109,31 +137,7 @@ def _position_label(rect) -> str:
 def choose_region_candidates(lines, samples, *, max_candidates: int = 3) -> list[dict]:
     if not lines or samples < 3 or max_candidates <= 0:
         return []
-    raw_candidates = []
-    for anchor in lines:
-        band = [
-            line for line in lines
-            if abs(line.center - anchor.center) <= max(.009, anchor.height * .55)
-            and .55 <= line.height / anchor.height <= 1.8
-        ]
-        frames = {line.frame for line in band}
-        if len(frames) < max(2, samples // 5):
-            continue
-        widths = [l.right - l.left for l in band]
-        if max(widths) - min(widths) < max(.034, median(widths) * .12):
-            continue
-        offset = median(abs((l.left + l.right) / 2 - .5) for l in band)
-        if offset > .45:
-            continue
-        center = median(l.center for l in band)
-        height = median(l.height for l in band)
-        cx = median((l.left + l.right) / 2 for l in band)
-        score = len(frames) * (1 - offset * 0.8) * (1.25 if anchor.center >= .55 else 1)
-        raw_candidates.append((score, band, center, height, offset, cx))
-    if not raw_candidates:
-        return []
-    raw_candidates.sort(key=lambda item: -item[0])
-
+    raw_candidates = _rank_bands(lines, samples, multiple=True)
     accepted_bounds = []
     results = []
     for score, band, center, height, offset, cx in raw_candidates:

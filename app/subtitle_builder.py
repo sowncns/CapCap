@@ -1,5 +1,10 @@
 from core.models import coerce_segments
 
+try:
+    from capcap_rust_accel import render_srt
+except (ImportError, OSError):
+    render_srt = None
+
 def format_timestamp(seconds):
     """
     Converts seconds to SRT timestamp format: HH:MM:SS,mmm
@@ -24,6 +29,17 @@ def generate_srt(segments, output_path, max_gap_ms=100.0):
     try:
         normalized_segments = coerce_segments(segments)
         max_gap_s = max_gap_ms / 1000.0
+        if render_srt is not None:
+            rows = [(s.start, s.end, s.subtitle_text) for s in normalized_segments]
+            try:
+                content = render_srt(rows, max_gap_s, False)
+            except (TypeError, ValueError, OverflowError):
+                pass
+            else:
+                with open(output_path, 'w', encoding='utf-8') as f:
+                    f.write(content)
+                print(f"Subtitle generated: {output_path}")
+                return True
         with open(output_path, 'w', encoding='utf-8') as f:
             for i, seg in enumerate(normalized_segments, 1):
                 start = format_timestamp(seg.start)

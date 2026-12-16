@@ -276,10 +276,12 @@ class PerformanceEditor(VideoTranslatorGUI):
         self._refresh_layer_choices()
 
     def sync_segment_editor_rows(self):
+        self._playback_subtitle_activity_cache = None
         if hasattr(self,"_subtitle_table_model"):
             self._subtitle_table_model.set_segments(self.current_translated_segments or self.current_segments)
 
     def _table_edited(self):
+        self._playback_subtitle_activity_cache = None
         self._voiceover_force_refresh = True
         if self.current_translated_segments:
             self.translated_text.setPlainText(self.format_to_srt(self.current_translated_segments))
@@ -346,28 +348,37 @@ class PerformanceEditor(VideoTranslatorGUI):
             return
         self.video_view.overlay_order = self._overlay_stack_order()
         selected=str(getattr(self.timeline,"_selected_layer_id","") or "")
-        self._refresh_text_layer_preview(selected)
-        blur_layers=[]
-        mask_layers=[]
-        logo_track=None
+        from app.layers.visibility import layer_window
+        position = kwargs.get("position_ms", args[0] if args else None)
+        seconds = (float(position) / 1000 if position is not None
+                   else VideoTranslatorGUI._preview_layer_time(self))
+        self._refresh_text_layer_preview(selected, time_seconds=seconds)
+        blur_layers, mask_layers, logos, effects = [], [], [], []
+        logo_track = None
         for track in self.timeline._timeline.tracks:
-            for layer in track.layers:
-                if not self._layer_is_active_at_preview_time(layer):
-                    continue
-                kind=str(getattr(layer.type,"value",layer.type))
-                if kind=="blur":blur_layers.append(layer)
-                elif kind=="mask":mask_layers.append(layer)
-                elif kind=="image" and track.name=="L1 Logo":logo_track=track
+            kind = getattr(track, "type", "")
+            if getattr(kind, "value", kind) in ("subtitle", "dub_subtitle", "audio"):
+                continue
+            indices, _, _ = layer_window(track.layers, seconds, self._layer_is_active_at_preview_time)
+            for i in indices:
+                layer = track.layers[i]
+                kind = getattr(layer.type, "value", layer.type)
+                if kind in ("blur", "mask"):
+                    effects.append(layer)
+                    (blur_layers if kind == "blur" else mask_layers).append(layer)
+                elif kind == "image" and track.name == "L1 Logo":
+                    logo_track = track
+                    logos.append(layer)
         self.video_view.blur_overlay.attach_to_view(self.video_view)
         self.video_view.set_blur_regions_normalized([self._blur_payload(layer) for layer in blur_layers])
         blur_index=next((i for i,layer in enumerate(blur_layers) if layer.id==selected),-1)
         self.video_view.set_blur_active_index(blur_index)
         self.video_view.set_blur_edit_enabled(blur_index>=0 and self._blur_effect_enabled())
         mask_index=next((i for i,layer in enumerate(mask_layers) if layer.id==selected),-1)
-        self.video_view.set_mask_regions(self._current_mask_regions_payload(),
+        self.video_view.set_mask_regions(self._current_mask_regions_payload(time_seconds=seconds),
             active_index=max(0,mask_index),editable=mask_index>=0 and getattr(self,"_mask_track_preview_visible",True))
         if logo_track is not None:
-            active=[layer for layer in logo_track.layers if self._layer_is_active_at_preview_time(layer)]
+            active=logos
             target=next((layer for layer in active if layer.id==selected),active[0])
             self._show_logo_overlay(logo_track,target,editable=target.id==selected)
         else:
@@ -375,7 +386,7 @@ class PerformanceEditor(VideoTranslatorGUI):
             if not any(track.name == 'L1 Logo' and track.layers for track in self.timeline._timeline.tracks):
                 self._logo_overlay_track = None
                 self._logo_overlay_layer = None
-        self._refresh_static_effects()
+        self._refresh_static_effects(effects)
 
     @staticmethod
     def _blur_payload(layer):
@@ -408,27 +419,28 @@ class PerformanceEditor(VideoTranslatorGUI):
     def persist_project_mask_state(self,*,regions=None):
         super().persist_project_mask_state(regions=self._current_mask_regions_payload(include_inactive=True) if regions is None else regions)
 
-    def _refresh_static_effects(self):
+    def _refresh_static_effects(self, active=None):
         view=getattr(self,"video_view",None)
         timeline=getattr(getattr(self,"timeline",None),"_timeline",None)
         if not view or not timeline or not hasattr(view,"set_effect_layers"):
             return
         effects=[]
-        for track in timeline.tracks:
-            for layer in track.layers:
-                kind=str(getattr(layer.type,"value",layer.type))
-                if kind not in {"blur","mask"} or not self._layer_is_active_at_preview_time(layer):
-                    continue
-                if kind=="blur" and not self._blur_effect_enabled():
-                    continue
-                if kind=="mask" and (layer.mode == "image" or
-                                     (layer.mode == "solid" and self._overlay_stack_order()) or
-                                     not getattr(self,"_mask_track_preview_visible",True)):
-                    continue
-                effects.append(dict(x=layer.position_x,y=layer.position_y,width=layer.width,height=layer.height,
-                    mode=("pixelate" if layer.pixelate else "blur") if kind=="blur" else layer.mode,
-                    color=getattr(layer,"color","#000000"),opacity=getattr(layer,"blur_opacity",getattr(layer,"opacity",1.0)),
-                    blur_strength=layer.blur_strength,pixelate_size=layer.pixelate_size))
+        if active is None:
+            active = (layer for track in timeline.tracks for layer in track.layers
+                      if getattr(layer.type, "value", layer.type) in ("blur", "mask")
+                      and self._layer_is_active_at_preview_time(layer))
+        for layer in active:
+            kind = getattr(layer.type, "value", layer.type)
+            if kind=="blur" and not self._blur_effect_enabled():
+                continue
+            if kind=="mask" and (layer.mode == "image" or
+                                 (layer.mode == "solid" and self._overlay_stack_order()) or
+                                 not getattr(self,"_mask_track_preview_visible",True)):
+                continue
+            effects.append(dict(x=layer.position_x,y=layer.position_y,width=layer.width,height=layer.height,
+                mode=("pixelate" if layer.pixelate else "blur") if kind=="blur" else layer.mode,
+                color=getattr(layer,"color","#000000"),opacity=getattr(layer,"blur_opacity",getattr(layer,"opacity",1.0)),
+                blur_strength=layer.blur_strength,pixelate_size=layer.pixelate_size))
         view.set_effect_layers(effects,mirror=getattr(self,"_video_mirror_horizontal",False))
 
     def apply_preview_blur_region(self,**kwargs):

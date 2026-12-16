@@ -645,11 +645,11 @@ def _resample_audio(data: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarra
         return soxr.resample(data, orig_sr, target_sr)
     except Exception:
         try:
-            from scipy import signal
+            from media_decode import _polyphase_audio
             gcd = int(np.gcd(orig_sr, target_sr))
             up = target_sr // gcd
             down = orig_sr // gcd
-            return signal.resample_poly(data, up, down).astype(np.float32)
+            return _polyphase_audio(np.ascontiguousarray(data), up, down)
         except Exception:
             num_samples = max(1, int(round(len(data) * target_sr / orig_sr)))
             x_old = np.linspace(0, 1, len(data), endpoint=False)
@@ -662,7 +662,8 @@ def _read_audio_to_mono_float32(wav_path: str, target_sr: int = 16000) -> tuple[
     try:
         data, sr = sf.read(wav_path, dtype="float32", always_2d=False)
         if data.ndim > 1:
-            data = np.mean(data, axis=-1)
+            from media_decode import mean_channels
+            data = mean_channels(data, 1)
         if sr != target_sr:
             data = _resample_audio(data, sr, target_sr)
         return data.astype(np.float32), target_sr

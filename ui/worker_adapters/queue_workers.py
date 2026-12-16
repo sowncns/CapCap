@@ -8,6 +8,11 @@ import time
 from PySide6.QtCore import QThread, Signal
 from runtime_paths import subprocess_hidden_kwargs
 
+try:
+    from capcap_rust_accel import QueuePlan
+except (ImportError, OSError):
+    QueuePlan = None
+
 
 class QueueRunner(QThread):
     update = Signal(str, str, str)
@@ -36,9 +41,15 @@ class QueueRunner(QThread):
         from services.project_service import ProjectService
         service = ProjectService(self.workspace)
         visited = set()
+        plan = None
+        if QueuePlan and hasattr(QueuePlan, "progress") and all(isinstance(j.get("id"), str) for j in self.store.jobs):
+            plan = QueuePlan(None if self.job_ids is None else list(self.job_ids))
         while not self.cancelled.is_set():
-            job = next((dict(j) for j in self.store.jobs if j.get("status") == "pending" and j["id"] not in visited
-                        and (self.job_ids is None or j["id"] in self.job_ids)), None)
+            if plan is not None:
+                job = plan.next_job(self.store.jobs)
+            else:
+                job = next((dict(j) for j in self.store.jobs if j.get("status") == "pending" and j["id"] not in visited
+                            and (self.job_ids is None or j["id"] in self.job_ids)), None)
             if job is None:
                 return
             visited.add(job["id"])
@@ -54,7 +65,8 @@ class QueueRunner(QThread):
                 directory.mkdir(parents=True, exist_ok=True)
                 spec, result = directory/(job["id"]+".json"), directory/(job["id"]+"-result.json")
                 result.unlink(missing_ok=True)
-                spec.write_text(json.dumps(dict(workspace=self.workspace,video=job["video"],config=config,result_file=str(result),task=task),ensure_ascii=False),encoding="utf-8")
+                service._write_json_atomically(spec, dict(workspace=self.workspace, video=job["video"],
+                    config=config, result_file=str(result), task=task), compact=True)
                 env = dict(os.environ, CAPCAP_QUEUE_JOB_FILE=str(spec), CAPCAP_RUN_QUEUE_WORKER="1", PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
                 env.pop("CAPCAP_RUN_REMOTE_API_SERVER",None)
                 root = str(Path(__file__).resolve().parents[2])
@@ -67,6 +79,11 @@ class QueueRunner(QThread):
                         self.cancel()
                     for line in self.process.stdout:
                         log.write(line)
+                        if plan is not None:
+                            message = plan.progress(line)
+                            if message is not None:
+                                self.update.emit(job["id"], "running", message)
+                            continue
                         tail = (tail+line)[-3000:]
                         now = time.monotonic()
                         if now-last >= .25:
@@ -78,6 +95,8 @@ class QueueRunner(QThread):
                     self.update.emit(job["id"],"interrupted","Stopped. Saved project data is retained.")
                     return
                 if code != 0 or not result.is_file():
+                    if plan is not None:
+                        tail = plan.diagnostics()
                     raise RuntimeError(tail or f"Worker exited with code {code}")
                 data = json.loads(result.read_text(encoding="utf-8"))
                 if task=="process":

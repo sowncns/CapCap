@@ -1,5 +1,10 @@
 import re
 
+try:
+    from capcap_rust_accel import render_srt
+except (ImportError, OSError):
+    render_srt = None
+
 
 def parse_srt(srt_text: str) -> list[dict]:
     segments = []
@@ -28,6 +33,12 @@ def parse_srt(srt_text: str) -> list[dict]:
 def to_srt(segments: list[dict], max_gap_ms: float = 100.0) -> str:
     lines = []
     max_gap_s = max_gap_ms / 1000.0
+    if render_srt is not None:
+        rows = [(s["start"], s["end"], (s.get("text") or "").strip()) for s in segments]
+        try:
+            return render_srt(rows, max_gap_s, True).strip() + "\n"
+        except (TypeError, ValueError, OverflowError):
+            pass
     for idx, seg in enumerate(segments, 1):
         lines.append(str(idx))
         end_time = seg['end']

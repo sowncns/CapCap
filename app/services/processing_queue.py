@@ -6,6 +6,22 @@ import threading
 from pathlib import Path
 from uuid import uuid4
 
+try:
+    from capcap_rust_accel import queue_indices
+except (ImportError, OSError):
+    queue_indices = None
+
+
+def matching_jobs(jobs, status, job_ids=None):
+    if queue_indices is not None:
+        try:
+            indices = queue_indices(jobs, status, None if job_ids is None else list(job_ids))
+            return [jobs[i] for i in indices]
+        except TypeError:
+            pass
+    return [job for job in jobs if job.get("status") == status
+            and (job_ids is None or job["id"] in job_ids)]
+
 _lock = threading.Lock()
 _owner = None
 ENV_KEYS = (
@@ -114,15 +130,15 @@ class ProcessingQueue:
                 self.path.rename(backup)
                 self.jobs=[]
                 self.warning="The previous queue could not be read. A backup was saved at: "+str(backup)
-        for job in self.jobs:
-            if job.get("status") == "running":
-                job.update(status="interrupted", message="Interrupted; retry to continue from saved project data.")
+        for job in matching_jobs(self.jobs, "running"):
+            job.update(status="interrupted", message="Interrupted; retry to continue from saved project data.")
 
     def save(self):
+        from services.project_service import ProjectService
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"version": 1, "jobs": self.jobs,"auto_export":self.auto_export}, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(temporary, self.path)
+        ProjectService._write_json_atomically(self.path, {
+            "version": 1, "jobs": self.jobs, "auto_export": self.auto_export,
+        })
 
     def add(self, paths):
         from services.project_work_mode import project_work_mode, video_key

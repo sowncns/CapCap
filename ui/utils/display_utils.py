@@ -113,6 +113,17 @@ def show_processed_files(gui):
     QMessageBox.information(gui, t("Processed Files"), "\n\n".join(lines))
 
 
+def _stale_preview_paths(root):
+    try:
+        from capcap_rust_accel import stale_previews
+    except (ImportError, OSError):
+        paths = [os.path.join(root, name) for name in os.listdir(root)
+                 if name.startswith("preview_vi_voice_") and name.lower().endswith(".mp4")]
+        files = [p for p in paths if not os.path.islink(p) and os.path.isfile(p)]
+        return sorted(files, key=os.path.getmtime, reverse=True)[2:]
+    return [os.fspath(p) for p in stale_previews(root)]
+
+
 def cleanup_temp_preview_files(gui):
     try:
         if getattr(gui, "media_player", None):
@@ -139,15 +150,7 @@ def cleanup_temp_preview_files(gui):
     try:
         temp_root = preview_temp_root
         if os.path.isdir(temp_root):
-            candidates = []
-            for name in os.listdir(temp_root):
-                lower = name.lower()
-                if name.startswith("preview_vi_voice_") and lower.endswith(".mp4"):
-                    full = os.path.join(temp_root, name)
-                    if os.path.isfile(full):
-                        candidates.append(full)
-            candidates.sort(key=lambda p: os.path.getmtime(p), reverse=True)
-            for old_path in candidates[2:]:
+            for old_path in _stale_preview_paths(temp_root):
                 gui.cleanup_file_if_exists(old_path)
     except Exception:
         pass

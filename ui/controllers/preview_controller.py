@@ -39,7 +39,8 @@ class ExportSummaryDialog(QDialog):
         "low": "Low: Faster export and smaller files, with some loss of fine detail.",
     }
 
-    def __init__(self, parent, summary_text: str, *, strip_source_metadata: bool = False):
+    def __init__(self, parent, summary_text: str, *, strip_source_metadata: bool = False,
+                 source_size=(0, 0), canvas="source"):
         super().__init__(parent)
         if hasattr(parent, "light_window_icon") and parent.light_window_icon and not parent.light_window_icon.isNull():
             self.setWindowIcon(parent.light_window_icon)
@@ -48,6 +49,8 @@ class ExportSummaryDialog(QDialog):
         self.setMinimumHeight(580)
         self.selected_quality = "medium"
         self.strip_source_metadata = bool(strip_source_metadata)
+        self.source_size = source_size
+        self.canvas = canvas
         self._init_ui(summary_text)
         self._apply_styles()
 
@@ -69,6 +72,13 @@ class ExportSummaryDialog(QDialog):
         self.text_edit.setReadOnly(True)
         self.text_edit.setPlainText(summary_text)
         layout.addWidget(self.text_edit, stretch=1)
+
+        resolution_row = QHBoxLayout()
+        resolution_row.addWidget(QLabel(t("Resolution")))
+        self.resolution_combo = QComboBox()
+        self._populate_resolutions()
+        resolution_row.addWidget(self.resolution_combo, 1)
+        layout.addLayout(resolution_row)
 
         # Quality selector section
         quality_label = QLabel(t("Video Quality / Compression:"))
@@ -125,6 +135,38 @@ class ExportSummaryDialog(QDialog):
         btn_row.addWidget(start_btn)
 
         layout.addLayout(btn_row)
+
+    def _populate_resolutions(self):
+        from app.output_geometry import normalize_canvas, resolve_output_dimensions
+        canvas = normalize_canvas(self.canvas)
+        custom = canvas.startswith("size:")
+        ratio = canvas[5:].replace("x", ":") if custom else canvas
+        combo = self.resolution_combo
+        if custom:
+            combo.addItem(canvas[5:], ("source", canvas, False))
+        for label, quality, fast in (
+            (t("Source"), "source", False),
+            ("720p", "720p", False),
+            ("1080p", "1080p", False),
+            ("1080p Fast", "1080p", True),
+            ("2K (1440p)", "1440p", False),
+            ("4K (2160p)", "2160p", False),
+        ):
+            w, h = resolve_output_dimensions(*self.source_size, quality, ratio, upscale=True)
+            # Pass an exact canvas to the worker only for explicit presets.
+            # The editor keeps its original framing and preview resolution.
+            target = ratio
+            if w and h and quality != "source":
+                if max(w, h) > 8192:
+                    continue
+                target = f"size:{w}x{h}"
+            if not w or not h:
+                w, h = self.source_size
+            if w and h:
+                label += f"   ({w} × {h})"
+            combo.addItem(label, (quality, target, fast))
+            if quality == "1440p" and not custom:
+                combo.setCurrentIndex(combo.count() - 1)
 
     def _on_strip_metadata_toggled(self, checked: bool):
         self.strip_source_metadata = bool(checked)
@@ -743,7 +785,6 @@ class PreviewController:
         return normalize_audio_quality(getter() if getter is not None else None)
 
     def _confirm_export_summary(self, *, video_path: str, output_path: str, mode: str, audio_path: str):
-        output_quality = self.gui.get_output_quality_key()
         output_fps = self.gui.get_output_fps_key()
         source_fps = self._probe_source_fps(video_path)
         duration_ms = 0
@@ -779,16 +820,8 @@ class PreviewController:
 
         language_code = str(self.gui.get_target_language_code() if hasattr(self.gui, "get_target_language_code") else "").lower()
         language_label = t({"vi": "Vietnamese", "en": "English"}.get(language_code, language_code.upper() or "Output language"))
-        quality_key = str(output_quality or "").strip().lower()
-        quality_label = {
-            "": "Source", "source": "Source", "same": "Source", "original": "Source", "auto": "Source",
-            "720": "720p", "720p": "720p", "hd": "720p",
-            "1080": "1080p", "1080p": "1080p", "fullhd": "1080p", "fhd": "1080p",
-            "1440": "1440p", "1440p": "1440p", "2k": "1440p", "qhd": "1440p",
-            "2160": "2160p", "2160p": "2160p", "4k": "2160p", "uhd": "2160p",
-        }.get(quality_key, str(output_quality))
         ratio_key = str(self.gui.get_output_ratio_key() or "source").strip().lower()
-        ratio_label = "Source" if ratio_key in {"", "source", "same", "original", "auto"} else ratio_key.removeprefix("size:")
+        ratio_label = "Source" if ratio_key in {"", "source", "same", "original", "auto"} else ratio_key.removeprefix("size:").replace("x", ":")
         has_subtitles = mode_key in {"subtitle", "both"} and bool(
             getattr(self.gui, "current_translated_segments", None)
             or getattr(self.gui, "last_translated_srt_path", "")
@@ -803,9 +836,7 @@ class PreviewController:
             f"{t('Duration')}: {self._format_duration_ms(duration_ms)}",
             "",
             t("VIDEO"),
-            f"{t('Resolution')}: {self._resolve_export_resolution_label(video_path, output_quality)}",
             f"{t('Frame Rate')}: {fps_label}",
-            f"{t('Quality')}: {t(quality_label)}",
             f"{t('Ratio')}: {t(ratio_label)}",
             f"{t('Canvas')}: {t(canvas_label)}",
             f"{t('Framing')}: {int(round(focus_x * 100))}% x / {int(round(focus_y * 100))}% y" if self.gui.get_output_scale_mode_key() == "fill" else f"{t('Framing')}: {t('Center')}",
@@ -835,13 +866,20 @@ class PreviewController:
 
         state = getattr(self.gui, "current_project_state", None)
         initial_strip = bool((getattr(state, "settings", None) or {}).get("strip_source_metadata", False))
-        dialog = ExportSummaryDialog(self.gui, "\n".join(summary_lines), strip_source_metadata=initial_strip)
+        try:
+            source_size = self._source_video_dimensions(video_path)
+        except (OSError, ValueError, RuntimeError):
+            source_size = (0, 0)
+        dialog = ExportSummaryDialog(self.gui, "\n".join(summary_lines), strip_source_metadata=initial_strip,
+                                     source_size=source_size, canvas=ratio_key)
         if dialog.exec() == QDialog.Accepted:
             if state is not None and hasattr(state, "set_setting"):
                 state.set_setting("strip_source_metadata", bool(dialog.strip_source_metadata))
                 if hasattr(self.gui, "project_service") and self.gui.project_service is not None:
                     self.gui.project_service.save_project(state)
-            return dialog.selected_quality, bool(dialog.strip_source_metadata)
+            resolution, canvas, fast = dialog.resolution_combo.currentData()
+            profile = dialog.selected_quality + ("_fast" if fast else "")
+            return profile, bool(dialog.strip_source_metadata), resolution, canvas
         return None
 
     def _check_audio_freshness(self, audio_path: str) -> bool:
@@ -1201,7 +1239,7 @@ class PreviewController:
         )
         if not confirmation:
             return
-        chosen_quality, strip_source_metadata = confirmation
+        chosen_quality, strip_source_metadata, resolution, canvas = confirmation
 
         # Persist timeline data before export so mask/logo layers are available
         if hasattr(self.gui, "persist_current_timeline_project_data"):
@@ -1231,9 +1269,9 @@ class PreviewController:
             ass_path=translated_ass_path,
             audio_path=chosen_audio,
             subtitle_style=self.gui.get_subtitle_export_style(segments=self.gui.get_active_segments()),
-            output_quality=self.gui.get_output_quality_key(),
+            output_quality=resolution,
             output_fps=self.gui.get_output_fps_key(),
-            output_ratio=self.gui.get_output_ratio_key(),
+            output_ratio=canvas,
             output_scale_mode=self.gui.get_output_scale_mode_key(),
             output_fill_focus_x=fill_focus_x,
             output_fill_focus_y=fill_focus_y,

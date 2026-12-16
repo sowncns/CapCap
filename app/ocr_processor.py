@@ -16,6 +16,21 @@ import numpy as np
 from runtime_paths import bin_path, subprocess_hidden_kwargs, subprocess_text_kwargs
 from ocr_quality import DETECTOR_SIZES, ocr_quality, windows_ocr_workers
 
+try:
+    from capcap_rust_accel import OcrFrames, ocr_crop_box, ocr_merge, ocr_noise
+except (ImportError, OSError):
+    OcrFrames = ocr_crop_box = ocr_merge = ocr_noise = None
+
+if os.getenv("CAPCAP_RUST_OCR") == "0":
+    OcrFrames = ocr_crop_box = ocr_merge = ocr_noise = None
+
+try:
+    from capcap_rust_accel import dim_ocr, blank_ocr
+except (ImportError, OSError):
+    dim_ocr = blank_ocr = None
+if os.getenv("CAPCAP_RUST_OCR") == "0":
+    dim_ocr = blank_ocr = None
+
 _OCR_ENGINE = None
 _OCR_ENGINE_LOCK = threading.Lock()
 
@@ -650,6 +665,11 @@ def _dim_background_for_ocr(image):
 
     try:
         hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+        dim_factor = max(0.05, min(0.9, float(os.getenv("OCR_BG_DIM_FACTOR", "0.20"))))
+        if (dim_ocr is not None and image.dtype == np.uint8 and image.flags.c_contiguous
+                and image.shape == hsv.shape):
+            result = dim_ocr(image, hsv, dim_factor)
+            return image if result is None else result.reshape(image.shape)
         h, s, v = cv2.split(hsv)
 
         # White subtitle mask: high brightness, low saturation
@@ -664,8 +684,6 @@ def _dim_background_for_ocr(image):
             return image
 
         dimmed = image.copy()
-        dim_factor = float(os.getenv("OCR_BG_DIM_FACTOR", "0.20"))
-        dim_factor = max(0.05, min(0.9, dim_factor))
         bg_mask = ~text_mask
         dimmed[bg_mask] = (dimmed[bg_mask] * dim_factor).astype(np.uint8)
         return dimmed
@@ -675,6 +693,7 @@ def _dim_background_for_ocr(image):
 
 def _is_blank_region(image):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    # NumPy is faster for this common path on subtitle crops.
     bright_pixels = np.count_nonzero(gray > 170)
     bright_ratio = float(bright_pixels) / gray.size
     has_strokes = bright_ratio > 0.0001 or bright_pixels >= 20
@@ -682,6 +701,12 @@ def _is_blank_region(image):
     # Only very bright backgrounds can override the stroke check below.
     if has_strokes and bright_ratio <= 0.40:
         return False
+
+    # Only ambiguous crops need the Laplacian. Rust avoids a float64 image.
+    if blank_ocr is not None and gray.dtype == np.uint8:
+        decision = blank_ocr(gray, has_strokes)
+        if decision is not None:
+            return decision
 
     # Flat, untextured backgrounds (e.g. pitch black frames or flat overexposed sky)
     lap = cv2.Laplacian(gray, cv2.CV_64F)
@@ -1128,6 +1153,8 @@ def _compute_crop_box(width: int, height: int, region: str = "bottom") -> tuple[
             parts = [float(x) for x in rect_str.split(",")]
             if len(parts) == 4:
                 rx, ry, rw_val, rh = parts
+                if ocr_crop_box is not None and width > 0 and height > 0:
+                    return ocr_crop_box(width, height, "", 0.0, tuple(parts))
                 x1 = max(0, min(width - 1, int(rx * width)))
                 y1 = max(0, min(height - 1, int(ry * height)))
                 x2 = max(x1 + 1, min(width, int((rx + rw_val) * width)))
@@ -1136,6 +1163,8 @@ def _compute_crop_box(width: int, height: int, region: str = "bottom") -> tuple[
         except Exception:
             pass
     effective_region = (os.getenv("OCR_SUBTITLE_REGION") or region or "bottom").strip().lower()
+    if ocr_crop_box is not None and width > 0 and height > 0 and effective_region in ("bottom", "top"):
+        return ocr_crop_box(width, height, effective_region, float(os.getenv("OCR_CROP_RATIO", "0.25")))
     if effective_region == "bottom":
         ratio = float(os.getenv("OCR_CROP_RATIO", "0.25"))
         top = max(0, min(height - 1, int(height * (1.0 - ratio))))
@@ -1176,7 +1205,8 @@ def _iter_ffmpeg_cropped_frames(
         out_w = MAX_CROP_WIDTH
         out_h = max(1, int(out_h * scale))
 
-    vf_parts = [f"fps={fps:.6f}:round=near", f"crop={cw}:{ch}:{cx}:{cy}"]
+    # Subsampled inputs otherwise round odd regions down, breaking frame boundaries.
+    vf_parts = [f"fps={fps:.6f}:round=near", f"crop={cw}:{ch}:{cx}:{cy}:exact=1"]
     if out_w != cw or out_h != ch:
         vf_parts.append(f"scale={out_w}:{out_h}:flags=bilinear")
 
@@ -1196,6 +1226,11 @@ def _iter_ffmpeg_cropped_frames(
         "-",
     ])
     frame_bytes = out_w * out_h * 3
+    if OcrFrames is not None:
+        try:
+            return OcrFrames(cmd, frame_bytes), out_w, out_h, frame_bytes
+        except (OSError, ValueError, TypeError):
+            pass
     try:
         proc = subprocess.Popen(
             cmd,
@@ -1337,20 +1372,20 @@ def transcribe_video_ocr(video_path, *, region="bottom", fps=None, ocr_engine=No
                 proc, out_w, out_h, frame_bytes = pipe_info
                 frame_reader.strategy = "ffmpeg_cropped_pipe"
                 try:
-                    stdout = proc.stdout
-                    while stdout is not None:
+                    native = OcrFrames is not None and isinstance(proc, OcrFrames)
+                    while True:
                         timestamp = start_seconds + read_count * frame_interval
                         if end_seconds is not None and timestamp > float(end_seconds):
                             break
                         if duration > 0 and timestamp > float(duration):
                             break
                         decode_started = time.perf_counter()
-                        buf = stdout.read(frame_bytes)
+                        buf = proc.read() if native else proc.stdout.read(frame_bytes)
                         profiling["seek_decode"] += time.perf_counter() - decode_started
-                        if not buf or len(buf) < frame_bytes:
+                        if buf is None or len(buf) < frame_bytes:
                             break
                         read_count += 1
-                        cropped = np.frombuffer(buf, dtype=np.uint8).reshape((out_h, out_w, 3))
+                        cropped = (buf if native else np.frombuffer(buf, dtype=np.uint8)).reshape((out_h, out_w, 3))
                         change_started = time.perf_counter()
                         cur_hash = _crop_hash(cropped)
                         cur_active = int(np.count_nonzero(cur_hash)) if cur_hash is not None else 0
@@ -1367,18 +1402,18 @@ def transcribe_video_ocr(video_path, *, region="bottom", fps=None, ocr_engine=No
                         if is_blank:
                             yield timestamp, "blank", None
                         else:
-                            yield timestamp, "ocr", cropped.copy()
+                            yield timestamp, "ocr", cropped if native else cropped.copy()
                 finally:
-                    try:
-                        if proc.stdout:
+                    if native:
+                        proc.close()
+                    else:
+                        try:
                             proc.stdout.close()
-                    except Exception:
-                        pass
-                    try:
-                        proc.terminate()
-                        proc.wait(timeout=2)
-                    except Exception:
-                        pass
+                            proc.terminate()
+                            proc.wait(timeout=2)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait()
                 if read_count > 0:
                     return
                 frame_reader.strategy = None
@@ -1535,9 +1570,7 @@ def transcribe_video_ocr(video_path, *, region="bottom", fps=None, ocr_engine=No
                 "_avg_score": (seg_score_sum / seg_score_count) if seg_score_count > 0 else None,
             })
 
-    # The temporal loop already keeps identical sampled frames in one cue.
-    # Only exact consecutive OCR output is extended below; do not perform a
-    # second fuzzy/short-text deduplication pass that can hide valid lines.
+    # Filter transient noise before matching neighboring subtitles.
     segments = _drop_temporal_noise_segments(segments, language=language)
     merged = _merge_adjacent(segments)
     for seg in merged:
@@ -1591,6 +1624,10 @@ def _drop_temporal_noise_segments(segments, language="auto"):
         frame_count = int(seg.get("_frame_count", 2) or 0)
         avg_score = seg.get("_avg_score")
         if frame_count <= 1:
+            if ocr_noise is not None:
+                if not ocr_noise(text, lang, avg_score):
+                    kept.append(seg)
+                continue
             if lang in ("zh", "ja", "ko") and not _matches_cjk_language(text, lang):
                 if avg_score is not None and avg_score < 0.92:
                     continue
@@ -1606,6 +1643,25 @@ def _drop_temporal_noise_segments(segments, language="auto"):
 def _merge_adjacent(segments, max_gap=0.5):
     if not segments:
         return []
+    if ocr_merge is not None:
+        try:
+            rows = [(_sanitize_ocr_line(s.get("text", "")), s["start"], s["end"],
+                     int(s.get("_frame_count") or 1), s.get("_avg_score"),
+                     "_frame_count" in s or "_avg_score" in s) for s in segments]
+            groups = ocr_merge(rows, max_gap)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            # Legacy data and long lines need difflib's autojunk behavior.
+            pass
+        else:
+            result = []
+            for first, chosen, end, count, score, meta in groups:
+                cue = dict(segments[first], text=rows[chosen][0], end=end)
+                if meta and count > rows[first][3]:
+                    cue["_frame_count"] = count
+                    if score is not None:
+                        cue["_avg_score"] = score
+                result.append(cue)
+            return result
     merged = []
     current = dict(segments[0])
     current["text"] = _sanitize_ocr_line(current.get("text", ""))
